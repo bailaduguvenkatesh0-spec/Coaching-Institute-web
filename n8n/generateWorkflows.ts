@@ -36,7 +36,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Admissions',
     description: 'Ingests simulated inbound WhatsApp and phone campaign leads with source preservation.',
     triggerType: 'n8n-nodes-base.webhook',
-    apiEndpoint: 'http://api:4000/api/leads',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n/lead',
   },
   {
     id: '03',
@@ -45,7 +45,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Admissions',
     description: 'Validates lead schemas, checks phone/email duplicates against database, sends ambiguous matches to merge review.',
     triggerType: 'n8n-nodes-base.webhook',
-    apiEndpoint: 'http://api:4000/api/leads',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n/lead',
   },
   {
     id: '04',
@@ -54,7 +54,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Admissions',
     description: 'Calculates 0-100 deterministic weighted score and assigns course-compatible counsellor with lowest active workload.',
     triggerType: 'n8n-nodes-base.webhook',
-    apiEndpoint: 'http://api:4000/api/leads',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n/counsellor-assignment',
   },
   {
     id: '05',
@@ -63,7 +63,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Admissions',
     description: 'Enforces 15-minute SLA initial contact task and schedules +1, +3, +7 day cadences; enforces quiet hours 21:00-08:00.',
     triggerType: 'n8n-nodes-base.webhook',
-    apiEndpoint: 'http://api:4000/api/follow-ups',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n',
   },
   {
     id: '06',
@@ -72,7 +72,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Admissions',
     description: 'Recurring cron checking for uncontacted hot leads nearing 15m SLA breach; triggers counsellor priority notification.',
     triggerType: 'n8n-nodes-base.cron',
-    apiEndpoint: 'http://api:4000/api/follow-ups?status=OPEN',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n',
     hasCron: true,
   },
   {
@@ -82,7 +82,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Admissions',
     description: 'Generates DRAFT counsellor reply and interest summary with deterministic fallback; requires counsellor approval.',
     triggerType: 'n8n-nodes-base.webhook',
-    apiEndpoint: 'http://api:4000/api/leads/lead-001-hot/ai-draft',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n',
   },
   {
     id: '08',
@@ -91,7 +91,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Admissions',
     description: 'Verifies human counsellor approval and opt-out status; dispatches outbound message via SIMULATED mock gateway.',
     triggerType: 'n8n-nodes-base.webhook',
-    apiEndpoint: 'http://api:4000/api/follow-ups',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n',
   },
   {
     id: '09',
@@ -100,7 +100,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Admissions',
     description: 'Morning schedule compiling prioritized agenda of follow-ups due today and new high-intent enquiries.',
     triggerType: 'n8n-nodes-base.cron',
-    apiEndpoint: 'http://api:4000/api/follow-ups?status=OPEN',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n',
     hasCron: true,
   },
 
@@ -121,7 +121,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Academic',
     description: 'Validates assessment scores and types, detects student anomalies, triggers score decline evaluation.',
     triggerType: 'n8n-nodes-base.webhook',
-    apiEndpoint: 'http://api:4000/api/imports/attendance',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n/attendance',
   },
   {
     id: '12',
@@ -130,7 +130,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Academic',
     description: 'Evaluates at-risk rules: 3 consecutive absences, <75% attendance in 30 days, assessment score decline.',
     triggerType: 'n8n-nodes-base.webhook',
-    apiEndpoint: 'http://api:4000/api/engagement/flags',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n/at-risk-alert',
   },
   {
     id: '13',
@@ -139,7 +139,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Academic',
     description: 'Creates intervention tasks for academic coordinators with 48h SLA; prevents duplicate open tasks.',
     triggerType: 'n8n-nodes-base.webhook',
-    apiEndpoint: 'http://api:4000/api/intervention-tasks',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n/coordinator-task',
   },
   {
     id: '14',
@@ -148,7 +148,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Academic',
     description: 'Generates weekly summaries from verified records only; deduplicates on student ID + ISO week.',
     triggerType: 'n8n-nodes-base.cron',
-    apiEndpoint: 'http://api:4000/api/summaries/weekly/generate',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n/weekly-summary',
     hasCron: true,
   },
   {
@@ -158,7 +158,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Academic',
     description: 'Checks guardian consent, generates draft preview, awaits coordinator authorization, dispatches via SIMULATED adapter.',
     triggerType: 'n8n-nodes-base.webhook',
-    apiEndpoint: 'http://api:4000/api/messages',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n/parent-communication',
   },
   {
     id: '16',
@@ -167,7 +167,7 @@ const WORKFLOWS: WorkflowDefinition[] = [
     project: 'Academic',
     description: 'Catches rejected rows and validation failures, logs actionable error report for administrative recovery.',
     triggerType: 'n8n-nodes-base.webhook',
-    apiEndpoint: 'http://api:4000/api/imports',
+    apiEndpoint: 'http://api:4000/api/webhooks/n8n/workflow-error',
   },
 ];
 
@@ -225,7 +225,7 @@ function buildWorkflowJson(def: WorkflowDefinition) {
       headerParameters: {
         parameters: [
           { name: 'Content-Type', value: 'application/json' },
-          { name: 'x-n8n-secret', value: '={{ $env.N8N_SHARED_WEBHOOK_SECRET || "teamb-n8n-shared-secret-demo" }}' },
+          { name: 'x-n8n-secret', value: '={{ $env.N8N_SHARED_WEBHOOK_SECRET }}' },
           { name: 'x-idempotency-key', value: '=idem-n8n-{{ $json.idempotencyKey || Date.now() }}' },
         ],
       },
@@ -255,7 +255,7 @@ function buildWorkflowJson(def: WorkflowDefinition) {
       headerParameters: {
         parameters: [
           { name: 'Content-Type', value: 'application/json' },
-          { name: 'x-n8n-secret', value: '={{ $env.N8N_SHARED_WEBHOOK_SECRET || "teamb-n8n-shared-secret-demo" }}' },
+          { name: 'x-n8n-secret', value: '={{ $env.N8N_SHARED_WEBHOOK_SECRET }}' },
         ],
       },
       sendBody: true,
@@ -281,7 +281,7 @@ function buildWorkflowJson(def: WorkflowDefinition) {
       headerParameters: {
         parameters: [
           { name: 'Content-Type', value: 'application/json' },
-          { name: 'x-n8n-secret', value: '={{ $env.N8N_SHARED_WEBHOOK_SECRET || "teamb-n8n-shared-secret-demo" }}' },
+          { name: 'x-n8n-secret', value: '={{ $env.N8N_SHARED_WEBHOOK_SECRET }}' },
         ],
       },
       sendBody: true,

@@ -1,14 +1,43 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.js';
-import { ShieldCheck, UserCheck, LogOut, Sparkles, AlertCircle } from 'lucide-react';
+import {
+  isBackendLive,
+  isBackendUnreachable,
+  isDemoModeActive,
+  subscribeStatusChange,
+} from '../../lib/api.js';
+import { LogOut, Sparkles, Database, AlertTriangle } from 'lucide-react';
 
 export const Header: React.FC = () => {
   const { user, logout, quickLoginAs } = useAuth();
+  const isTestEnv = import.meta.env.MODE === 'test';
+  const [statusMode, setStatusMode] = useState<'demo' | 'live' | 'offline' | 'checking'>(() => {
+    if (isDemoModeActive() || isTestEnv) return 'demo';
+    if (isBackendLive()) return 'live';
+    if (isBackendUnreachable()) return 'offline';
+    return 'checking';
+  });
+
+  useEffect(() => {
+    const update = () => {
+      if (isDemoModeActive() || isTestEnv) {
+        setStatusMode('demo');
+      } else if (isBackendLive()) {
+        setStatusMode('live');
+      } else if (isBackendUnreachable()) {
+        setStatusMode('offline');
+      } else {
+        setStatusMode('checking');
+      }
+    };
+    update();
+    return subscribeStatusChange(update);
+  }, [isTestEnv]);
 
   return (
     <header className="h-16 bg-slate-900/90 border-b border-slate-800 px-6 flex items-center justify-between sticky top-0 z-40 backdrop-blur-md">
-      {/* Brand & Demo Indicator */}
+      {/* Brand & Live/Demo Indicator */}
       <div className="flex items-center space-x-3">
         <div className="flex items-center space-x-2">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-cyan-500 to-indigo-600 flex items-center justify-center font-bold text-white shadow-lg shadow-cyan-500/20">
@@ -22,11 +51,28 @@ export const Header: React.FC = () => {
           </div>
         </div>
 
-        {/* REQUIRED VISIBLE DEMO MODE BADGE */}
-        <div className="ml-4 flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 text-xs font-semibold shadow-sm animate-pulse">
-          <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-          <span>DEMO MODE ACTIVE</span>
-        </div>
+        {/* Truthful Environment Mode Badge */}
+        {statusMode === 'live' ? (
+          <div className="ml-4 flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 text-xs font-semibold shadow-sm">
+            <Database className="w-3.5 h-3.5 text-emerald-400" />
+            <span>LIVE POSTGRESQL</span>
+          </div>
+        ) : statusMode === 'offline' ? (
+          <div className="ml-4 flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-amber-950/80 border border-amber-500/40 text-amber-300 text-xs font-semibold shadow-sm">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+            <span>BACKEND OFFLINE</span>
+          </div>
+        ) : statusMode === 'demo' ? (
+          <div className="ml-4 flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 text-xs font-semibold shadow-sm animate-pulse">
+            <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+            <span>DEMO MODE ACTIVE</span>
+          </div>
+        ) : (
+          <div className="ml-4 flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold shadow-sm">
+            <Database className="w-3.5 h-3.5 text-slate-400" />
+            <span>CONNECTING API...</span>
+          </div>
+        )}
       </div>
 
       {/* Role Switcher & User Profile */}

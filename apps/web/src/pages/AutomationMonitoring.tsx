@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchApi } from '../lib/api.js';
 import { Badge } from '../components/common/Badge.js';
+import { QueryErrorBanner } from '../components/common/QueryState.js';
 import { Cpu, CheckCircle2, Play, AlertCircle, RefreshCw, Layers } from 'lucide-react';
 
 const WORKFLOW_REGISTRY = [
@@ -27,22 +28,52 @@ const WORKFLOW_REGISTRY = [
 ];
 
 export const AutomationMonitoring: React.FC = () => {
+  const queryClient = useQueryClient();
   const [filterProject, setFilterProject] = useState('ALL');
   const [triggerStatus, setTriggerStatus] = useState<string | null>(null);
+  const [triggerError, setTriggerError] = useState<string | null>(null);
+
+  const {
+    data: runsData,
+    isLoading: runsLoading,
+    isError: runsError,
+    error: runsErrorObj,
+    refetch: refetchRuns,
+  } = useQuery({
+    queryKey: ['automation-runs'],
+    queryFn: () => fetchApi('/api/automation/runs'),
+  });
+
+  const triggerMutation = useMutation({
+    mutationFn: (wf: typeof WORKFLOW_REGISTRY[0]) =>
+      fetchApi('/api/automation/runs', {
+        method: 'POST',
+        body: JSON.stringify({
+          workflowName: wf.name,
+          status: 'SUCCESS',
+          details: { workflowId: wf.id, project: wf.project, trigger: wf.trigger, simulated: true },
+        }),
+      }),
+    onSuccess: (_res, wf) => {
+      setTriggerError(null);
+      setTriggerStatus(`Recorded test run for '${wf.name}' in database (SIMULATED WORKFLOW EVENT).`);
+      queryClient.invalidateQueries({ queryKey: ['automation-runs'] });
+      setTimeout(() => setTriggerStatus(null), 4000);
+    },
+    onError: (err: any) => {
+      setTriggerStatus(null);
+      setTriggerError(err?.message || 'Failed to log automation run');
+    },
+  });
 
   const filtered = filterProject === 'ALL'
     ? WORKFLOW_REGISTRY
     : WORKFLOW_REGISTRY.filter((w) => w.project.toLowerCase() === filterProject.toLowerCase());
 
-  const runTestWebhook = async (wf: typeof WORKFLOW_REGISTRY[0]) => {
-    setTriggerStatus(`Triggering test event for '${wf.name}'...`);
-    try {
-      await new Promise((r) => setTimeout(r, 600));
-      setTriggerStatus(`Event for '${wf.name}' successfully processed (SIMULATED / DEMO MODE). Execution logged.`);
-      setTimeout(() => setTriggerStatus(null), 4000);
-    } catch {
-      setTriggerStatus('Failed to trigger workflow');
-    }
+  const runTestWebhook = (wf: typeof WORKFLOW_REGISTRY[0]) => {
+    setTriggerError(null);
+    setTriggerStatus(`Triggering simulated test run for '${wf.name}'...`);
+    triggerMutation.mutate(wf);
   };
 
   return (
@@ -75,10 +106,27 @@ export const AutomationMonitoring: React.FC = () => {
         </div>
       </div>
 
+      {triggerError && (
+        <QueryErrorBanner title="Workflow trigger failed" error={triggerError} onRetry={() => setTriggerError(null)} />
+      )}
+
+      {runsError && (
+        <QueryErrorBanner title="Unable to fetch automation run logs" error={runsErrorObj} onRetry={() => refetchRuns()} />
+      )}
+
       {triggerStatus && (
-        <div className="p-3.5 rounded-xl bg-cyan-950/40 border border-cyan-800/40 text-xs text-cyan-300 flex items-center space-x-2 animate-pulse">
-          <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" />
+        <div className="p-3.5 rounded-xl bg-cyan-950/40 border border-cyan-800/40 text-xs text-cyan-300 flex items-center space-x-2">
+          <RefreshCw className={`w-4 h-4 text-cyan-400 ${triggerMutation.isPending ? 'animate-spin' : ''}`} />
           <span>{triggerStatus}</span>
+        </div>
+      )}
+
+      {!runsLoading && runsData?.runs && (
+        <div className="glass-panel p-4 rounded-xl border border-slate-800 text-xs text-slate-300 flex items-center justify-between">
+          <span>Logged Automation Executions: <strong className="text-white">{runsData.runs.length}</strong></span>
+          <span className="text-[11px] text-slate-400 font-mono">
+            {runsData.runs[0] ? `Latest: ${runsData.runs[0].workflowName} (${runsData.runs[0].status})` : 'No execution logs yet'}
+          </span>
         </div>
       )}
 

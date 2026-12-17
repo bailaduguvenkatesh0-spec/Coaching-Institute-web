@@ -69,15 +69,16 @@ copy .env.example .env
 *(All default values are configured for immediate local development. Secrets are never exposed).*
 
 ### 3. Database & Standalone Setup
-The platform features dual-engine persistence:
-- **Default High-Fidelity Store**: Fully initialized with deterministic seed accounts and realistic data out-of-the-box.
-- **PostgreSQL 16 Mode**: Start with Docker:
+Production persistence uses **PostgreSQL 16 + Prisma ORM** across all core business routes (auth, staff, students, courses, batches, admissions/leads, attendance, engagement flags, coordinator tasks, parent outreach approvals, fees/payments, exams, settings, audit logs, and n8n automation logs):
+- **PostgreSQL 16 Mode (Recommended / Production Architecture)**:
   ```powershell
   docker compose up -d postgres
   npm run db:generate
-  npm run db:migrate
+  npx --workspace=@team-b/api prisma migrate deploy
   npm run db:seed
   ```
+- **Unit Test Mode (`NODE_ENV=test` without `TEST_WITH_REAL_DB=true`)**: Uses an isolated in-memory test store for deterministic unit specs.
+- **Process-Restart Persistence Test Mode (`TEST_WITH_REAL_DB=true`)**: Spawns two independent API processes sequentially against a disposable PostgreSQL `DATABASE_URL` to prove persistence across process restarts.
 
 ### 4. Running Locally (Windows 1-Click Launchers)
 You can start services using the provided Windows batch files:
@@ -107,8 +108,16 @@ The backend runs on port `4000` and Vite runs on port `5173`.
 ### 6. Run Complete Automated Test Suite
 ```powershell
 npm run test
+npm run test:workflows
 ```
-All **58 tests** pass across `@team-b/shared`, `@team-b/api`, and `@team-b/web`.
+For full PostgreSQL process-restart persistence testing (requires a disposable test PostgreSQL server):
+```powershell
+$env:DATABASE_URL="postgresql://postgres:postgres@localhost:5432/teamb_test?schema=public"
+$env:TEST_WITH_REAL_DB="true"
+npx --workspace=@team-b/api prisma migrate deploy
+npx --workspace=@team-b/api prisma db seed
+npm run --workspace=@team-b/api test
+```
 
 ### 7. Compile & Production Build
 ```powershell
@@ -116,15 +125,21 @@ npm run build
 ```
 Executes TypeScript typechecking and bundle compilation for `@team-b/shared`, `@team-b/api`, and `@team-b/web` with zero errors.
 
+### 8. Database Backup, Migration & Rollback Procedures
+- **Create logical backup before deploying migrations**:
+  `pg_dump "$DATABASE_URL" --format=custom --no-owner -f backup_pre_deploy.dump`
+- **Apply additive migrations safely**:
+  `npx --workspace=@team-b/api prisma migrate deploy`
+- **Restore backup on rollback**:
+  `pg_restore --clean --if-exists --no-owner -d "$DATABASE_URL" backup_pre_deploy.dump`
+
 ---
 
 ## Local Network and Cloud Deployment Notes
 
 - The Vite frontend and Express API bind to `0.0.0.0` for trusted LAN development. Run `npm run dev` and keep its terminal open. Find the current laptop Wi-Fi IPv4 address with `ipconfig`; use `http://<wifi-ip>:5173` from a device on the same non-guest Wi-Fi. DHCP can change the address.
 - Windows Firewall may require scoped inbound rules on ports 5173 and 4000. Follow [`docs/NETWORK_ACCESS.md`](docs/NETWORK_ACCESS.md). Never expose PostgreSQL port 5432 publicly.
-- A private LAN address cannot work across different Wi-Fi networks or mobile data. This project has not been deployed and has no public URL.
-- Important: the current API uses an in-memory demo store, not Prisma/PostgreSQL. App data is lost when the API process restarts. Do not use for production records until the service layer is migrated and tested against PostgreSQL.
-- See [`docs/LOCAL_DEVELOPMENT.md`](docs/LOCAL_DEVELOPMENT.md), [`docs/DATABASE_CONFIGURATION.md`](docs/DATABASE_CONFIGURATION.md), and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for startup, persistence status, security, provider plan limitations, and cloud deployment steps. No paid plan or personal account will be used without approval.
+- Cloud architecture target: **Vercel** (frontend SPA with `VITE_API_URL` pointing to Render HTTPS backend) + **Render** (Docker Express API with `/api/health`) + **Managed PostgreSQL** (`DATABASE_URL` configured only on the backend). See [FINAL_PROJECT_AUDIT.md](FINAL_PROJECT_AUDIT.md) for full deployment checklist and environment variable names.
 
 ## Documentation Index
 - [`PROGRESS.md`](PROGRESS.md): 12-phase execution checklist and command history.

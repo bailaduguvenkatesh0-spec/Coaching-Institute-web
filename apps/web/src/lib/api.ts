@@ -7,10 +7,47 @@ import { DEMO_DATA } from './demoData.js';
 
 export const DEFAULT_PRODUCTION_BACKEND = 'https://teamb-coaching-platform.onrender.com';
 
-// Track whether the backend is reachable so we can warn the user once
+// Track whether the backend is reachable and live with DB persistence
 let backendUnreachable = false;
+let backendLive = false;
+
 export function isBackendUnreachable() {
   return backendUnreachable;
+}
+
+export function isBackendLive() {
+  return backendLive;
+}
+
+export function isDemoModeActive(): boolean {
+  if (typeof window === 'undefined') return false;
+  return localStorage.getItem('teamb_demo_mode') === 'true';
+}
+
+function notifyStatusChange() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('teamb-status-change'));
+  }
+}
+
+export function enableDemoMode() {
+  if (typeof window !== 'undefined') {
+    localStorage.setItem('teamb_demo_mode', 'true');
+    notifyStatusChange();
+  }
+}
+
+export function disableDemoMode() {
+  if (typeof window !== 'undefined') {
+    localStorage.removeItem('teamb_demo_mode');
+    notifyStatusChange();
+  }
+}
+
+export function subscribeStatusChange(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('teamb-status-change', callback);
+  return () => window.removeEventListener('teamb-status-change', callback);
 }
 
 export function getApiBaseUrl(): string {
@@ -56,15 +93,56 @@ export function resetApiBaseUrl() {
   }
 }
 
-export async function checkBackendHealth(targetUrl?: string): Promise<{ ok: boolean; status?: string; url: string; error?: string }> {
+export async function checkBackendHealth(targetUrl?: string): Promise<{
+  ok: boolean;
+  status?: string;
+  url: string;
+  databaseConnected?: boolean;
+  storageMode?: string;
+  error?: string;
+}> {
   const base = targetUrl || getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : '');
   const testUrl = `${base.replace(/\/+$/, '')}/api/health`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
   try {
-    const res = await fetch(testUrl, { method: 'GET', credentials: 'omit' });
-    const data = await res.json().catch(() => ({}));
-    return { ok: res.ok, status: data.status || `HTTP ${res.status}`, url: testUrl };
+    const res = await fetch(testUrl, { method: 'GET', credentials: 'omit', signal: controller.signal });
+    const contentType = res.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json');
+    const data = isJson ? await res.json().catch(() => ({})) : {};
+    const dbConnected = Boolean(data?.database?.connected ?? data?.storage?.persistent ?? (data?.status === 'ok'));
+    const healthy = res.ok && isJson && (data?.status === 'ok' || data?.status === 'healthy');
+
+    if (!targetUrl) {
+      backendUnreachable = !healthy;
+      backendLive = healthy && dbConnected;
+      notifyStatusChange();
+    }
+
+    return {
+      ok: healthy,
+      status: data.status || (res.ok && !isJson ? 'NON_JSON_RESPONSE' : `HTTP ${res.status}`),
+      url: testUrl,
+      databaseConnected: dbConnected,
+      storageMode: data?.storage?.mode,
+      error: healthy
+        ? undefined
+        : data?.error || (!isJson ? 'Received HTML instead of API JSON (verify VITE_API_URL)' : `HTTP ${res.status}`),
+    };
   } catch (err: any) {
-    return { ok: false, url: testUrl, error: err.message || 'Network unreachable' };
+    if (!targetUrl) {
+      backendUnreachable = true;
+      backendLive = false;
+      notifyStatusChange();
+    }
+    const isTimeout = err?.name === 'AbortError';
+    return {
+      ok: false,
+      url: testUrl,
+      error: isTimeout ? 'Health check timed out (backend may still be waking up)' : err.message || 'Network unreachable',
+    };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -72,7 +150,8 @@ export async function fetchApi<T = any>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const token = localStorage.getItem('teamb_token');
+  const method = (options.method || 'GET').toUpperCase();
+  const token = typeof window !== 'undefined' ? localStorage.getItem('teamb_token') : null;
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -95,20 +174,54 @@ export async function fetchApi<T = any>(
       ? `${apiBase}${normalizedEndpoint}`
       : normalizedEndpoint;
 
+  // Explicit read-only offline demo mode (only when intentionally enabled by the user)
+  if (isDemoModeActive()) {
+    if (method !== 'GET' && method !== 'HEAD' && !normalizedEndpoint.includes('/auth/login') && !normalizedEndpoint.includes('/auth/logout')) {
+      throw new Error(
+        'Offline Demo Mode is read-only. Wake up or connect the PostgreSQL backend to save changes.'
+      );
+    }
+    const demoResult = getDemoFallback(normalizedEndpoint || endpoint, options);
+    if (demoResult !== null) {
+      if (typeof demoResult === 'object' && demoResult !== null && !Array.isArray(demoResult)) {
+        return { ...demoResult, isDemoData: true } as T;
+      }
+      return demoResult as T;
+    }
+  }
+
+  const controller = new AbortController();
+  const timeoutMs = 15000;
+  const timer = !options.signal ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
   let res: Response;
   try {
     res = await fetch(apiEndpoint, {
       ...options,
       headers,
       credentials: 'include',
+      signal: options.signal || controller.signal,
     });
 
-    // Backend is reachable
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('text/html') && normalizedEndpoint.includes('/api/')) {
+      throw new Error(
+        `API misconfiguration: ${apiEndpoint} returned HTML instead of JSON. Configure VITE_API_URL to your backend service.`
+      );
+    }
+
+    // Backend responded
     backendUnreachable = false;
+    backendLive = true;
+    notifyStatusChange();
 
     const data = await res.json().catch(() => ({}));
 
     if (!res.ok) {
+      if (res.status === 401 && typeof window !== 'undefined' && !normalizedEndpoint.includes('/auth/login')) {
+        localStorage.removeItem('teamb_token');
+        localStorage.removeItem('teamb_user');
+      }
       const errorMsg = data.error || `HTTP error ${res.status}`;
       const err = new Error(errorMsg);
       (err as any).details = data.details;
@@ -118,8 +231,9 @@ export async function fetchApi<T = any>(
 
     return data;
   } catch (netErr: any) {
-    // Check if network error or connection failure
+    const isTimeout = netErr?.name === 'AbortError';
     const isNetworkError =
+      isTimeout ||
       netErr?.name === 'TypeError' ||
       netErr?.message?.toLowerCase().includes('fetch') ||
       netErr?.message?.toLowerCase().includes('failed') ||
@@ -129,46 +243,30 @@ export async function fetchApi<T = any>(
 
     if (isNetworkError) {
       backendUnreachable = true;
-
-      // Failover attempt: if current target was not DEFAULT_PRODUCTION_BACKEND and is remote
-      if (apiBase && !apiBase.includes('localhost') && apiBase !== DEFAULT_PRODUCTION_BACKEND) {
-        try {
-          const failoverEndpoint = `${DEFAULT_PRODUCTION_BACKEND}${normalizedEndpoint.startsWith('/') ? normalizedEndpoint : `/${normalizedEndpoint}`}`;
-          const failoverRes = await fetch(failoverEndpoint, {
-            ...options,
-            headers,
-            credentials: 'include',
-          });
-          if (failoverRes.ok) {
-            const failoverData = await failoverRes.json().catch(() => ({}));
-            // Successfully connected to failover backend - auto update stored URL
-            backendUnreachable = false;
-            setApiBaseUrl(DEFAULT_PRODUCTION_BACKEND);
-            return failoverData as T;
-          }
-        } catch {
-          // Continue to demo fallback
-        }
-      }
-
-      // Always try Demo-Data fallback
-      const demoResult = getDemoFallback(normalizedEndpoint || endpoint, options);
-      if (demoResult !== null) {
-        console.warn(
-          `[DEMO MODE] Backend unreachable at ${apiEndpoint}. Serving verified in-memory demo data for: ${endpoint}`
-        );
-        return demoResult as T;
-      }
+      backendLive = false;
+      notifyStatusChange();
 
       const destination = apiBase || (typeof window !== 'undefined' ? window.location.origin : '');
-      throw new Error(
+      if (isTimeout) {
+        const err = new Error(
+          `Request timed out reaching ${destination}. The backend may still be starting up; please retry.`
+        );
+        (err as any).isTimeout = true;
+        (err as any).isNetworkError = true;
+        throw err;
+      }
+
+      const err = new Error(
         `Unable to reach API server at ${destination}. ` +
-          `The backend service may be spinning up (Render free tier sleeps after 15 min inactivity). ` +
-          `Please wait 30–60 seconds and retry, or use Demo Mode to explore the app offline.`
+          `The backend service may be spinning up or offline. Click Retry, Wake Up Backend, or switch to Read-Only Demo Mode.`
       );
+      (err as any).isNetworkError = true;
+      throw err;
     }
 
     throw netErr;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -605,13 +703,13 @@ function getDemoFallback(endpoint: string, options: RequestInit = {}): any {
     } catch {}
   }
 
-  if (pathname.match(/\/api\/at-risk|\/at-risk/)) {
+  if (pathname.match(/\/api\/at-risk|\/at-risk|\/api\/engagement\/flags|\/engagement\/flags/)) {
     return { success: true, flags: [], total: 0 };
   }
-  if (pathname.match(/\/api\/tasks|\/tasks/)) {
+  if (pathname.match(/\/api\/tasks|\/tasks|\/api\/intervention-tasks|\/intervention-tasks/)) {
     return { success: true, tasks: [], total: 0 };
   }
-  if (pathname.match(/\/api\/communications|\/communications/)) {
+  if (pathname.match(/\/api\/communications|\/communications|\/api\/messages|\/messages/)) {
     return { success: true, messages: [], total: 0 };
   }
   if (pathname.match(/\/api\/automation\/runs|\/automation\/runs/)) {

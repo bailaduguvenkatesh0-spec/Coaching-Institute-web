@@ -2,12 +2,14 @@ import React from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchApi } from '../lib/api.js';
 import { Badge } from '../components/common/Badge.js';
+import { QueryErrorBanner, LoadingPanel, EmptyPanel } from '../components/common/QueryState.js';
 import { UserCheck, Clock, BookOpen, ToggleLeft, ToggleRight } from 'lucide-react';
 
 export const Counsellors: React.FC = () => {
   const queryClient = useQueryClient();
+  const [toggleError, setToggleError] = React.useState<string | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['counsellors'],
     queryFn: () => fetchApi('/api/counsellors'),
   });
@@ -19,8 +21,12 @@ export const Counsellors: React.FC = () => {
         body: JSON.stringify({ isAvailable }),
       }),
     onSuccess: () => {
+      setToggleError(null);
       queryClient.invalidateQueries({ queryKey: ['counsellors'] });
       queryClient.invalidateQueries({ queryKey: ['admissions-analytics'] });
+    },
+    onError: (err: any) => {
+      setToggleError(err.message || 'Failed to update counsellor availability');
     },
   });
 
@@ -38,9 +44,31 @@ export const Counsellors: React.FC = () => {
         </p>
       </div>
 
+      {toggleError && (
+        <QueryErrorBanner
+          title="Availability update failed"
+          error={toggleError}
+          onRetry={() => setToggleError(null)}
+        />
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {isLoading ? (
-          <div className="col-span-3 py-12 text-center text-slate-400 text-xs">Loading counsellors...</div>
+          <div className="col-span-3">
+            <LoadingPanel message="Loading counsellors..." />
+          </div>
+        ) : isError ? (
+          <div className="col-span-3">
+            <QueryErrorBanner
+              title="Unable to load counsellors"
+              error={error}
+              onRetry={() => refetch()}
+            />
+          </div>
+        ) : counsellors.length === 0 ? (
+          <div className="col-span-3 glass-panel rounded-2xl border border-slate-800">
+            <EmptyPanel message="No counsellors registered yet." />
+          </div>
         ) : (
           counsellors.map((c: any) => {
             const capacityPercent = Math.round((c.currentWorkload / c.maxWorkload) * 100);

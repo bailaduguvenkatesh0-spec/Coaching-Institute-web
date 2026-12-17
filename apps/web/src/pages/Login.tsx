@@ -5,16 +5,18 @@ import { Badge } from '../components/common/Badge.js';
 import { Lock, Mail, ArrowRight, ShieldCheck, Sparkles, AlertCircle } from 'lucide-react';
 
 export const Login: React.FC = () => {
-  const { login, quickLoginAs } = useAuth();
+  const { login, quickLoginAs, enterDemoMode } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('admin@teamb.edu');
   const [password, setPassword] = useState('AdminPass123!');
   const [error, setError] = useState<string | null>(null);
+  const [isNetworkDownError, setIsNetworkDownError] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setIsNetworkDownError(false);
     setLoading(true);
     try {
       await login(email, password);
@@ -22,13 +24,14 @@ export const Login: React.FC = () => {
     } catch (err: any) {
       const msg: string = err.message || '';
       const isNetworkErr =
+        Boolean(err?.isNetworkError) ||
         msg.includes('fetch') || msg.includes('Failed') ||
         msg.includes('NetworkError') || msg.includes('ERR_') ||
-        msg.includes('Unable to reach') || msg.includes('ECONNREFUSED');
+        msg.includes('Unable to reach') || msg.includes('timed out') || msg.includes('ECONNREFUSED');
       if (isNetworkErr) {
+        setIsNetworkDownError(true);
         setError(
-          '⚠️ Backend is offline (Demo Mode). Use a demo credential from the quick-access buttons below, ' +
-          'or try again once the server wakes up (~30 s).'
+          'Backend API is currently unreachable or waking up (~30 s on Render free tier). Retry signing in, or explicitly enter Read-Only Offline Demo Mode below.'
         );
       } else {
         setError(msg || 'Login failed. Please verify credentials.');
@@ -39,12 +42,19 @@ export const Login: React.FC = () => {
   };
 
   const handleQuickLogin = async (role: 'ADMIN' | 'COUNSELLOR' | 'COORDINATOR' | 'TEACHER') => {
+    setError(null);
+    setIsNetworkDownError(false);
     setLoading(true);
     try {
       await quickLoginAs(role);
       navigate('/');
     } catch (err: any) {
-      setError(err.message || 'Quick login failed');
+      const msg: string = err.message || '';
+      const isNetworkErr =
+        Boolean(err?.isNetworkError) ||
+        msg.includes('Unable to reach') || msg.includes('timed out') || msg.includes('ECONNREFUSED');
+      setIsNetworkDownError(isNetworkErr);
+      setError(msg || 'Quick login failed');
     } finally {
       setLoading(false);
     }
@@ -70,9 +80,23 @@ export const Login: React.FC = () => {
           </div>
 
           {error && (
-            <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-900/50 text-xs text-rose-300 flex items-center space-x-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
+            <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-900/50 text-xs text-rose-300 space-y-2">
+              <div className="flex items-start space-x-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+              {isNetworkDownError && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    enterDemoMode(email);
+                    navigate('/');
+                  }}
+                  className="w-full py-1.5 rounded-lg bg-cyan-950/80 hover:bg-cyan-900/80 border border-cyan-500/40 text-cyan-200 font-semibold transition"
+                >
+                  Enter Read-Only Offline Demo Mode
+                </button>
+              )}
             </div>
           )}
 

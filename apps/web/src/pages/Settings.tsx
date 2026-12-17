@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchApi } from '../lib/api.js';
 import { Badge } from '../components/common/Badge.js';
+import { QueryErrorBanner } from '../components/common/QueryState.js';
 import { Settings as SettingsIcon, Save, CheckCircle2, Shield, AlertCircle } from 'lucide-react';
 
 export const Settings: React.FC = () => {
@@ -18,7 +19,7 @@ export const Settings: React.FC = () => {
 
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['settings'],
     queryFn: () => fetchApi('/api/settings'),
   });
@@ -60,6 +61,14 @@ export const Settings: React.FC = () => {
           Configure initial contact SLA, quiet hour windows, at-risk absence limits, and automated follow-up cadences
         </p>
       </div>
+
+      {isError && (
+        <QueryErrorBanner title="Unable to load system configuration" error={error} onRetry={() => refetch()} />
+      )}
+
+      {updateMutation.isError && (
+        <QueryErrorBanner title="Failed to save configuration" error={updateMutation.error} />
+      )}
 
       {savedSuccess && (
         <div className="p-3.5 rounded-xl bg-emerald-950/40 border border-emerald-800/40 text-xs text-emerald-300 flex items-center space-x-2">

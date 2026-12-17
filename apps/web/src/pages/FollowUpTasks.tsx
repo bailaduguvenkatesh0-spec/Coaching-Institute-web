@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchApi } from '../lib/api.js';
 import { Badge } from '../components/common/Badge.js';
+import { QueryErrorBanner, LoadingPanel, EmptyPanel } from '../components/common/QueryState.js';
 import { PhoneCall, CheckCircle, Clock, AlertTriangle, Calendar, Send } from 'lucide-react';
 
 export const FollowUpTasks: React.FC = () => {
@@ -10,7 +11,9 @@ export const FollowUpTasks: React.FC = () => {
   const [selectedTask, setSelectedTask] = useState<any>(null);
   const [completionNotes, setCompletionNotes] = useState('');
 
-  const { data, isLoading } = useQuery({
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['follow-ups', statusFilter],
     queryFn: () => fetchApi(`/api/follow-ups?status=${statusFilter}`),
   });
@@ -22,11 +25,15 @@ export const FollowUpTasks: React.FC = () => {
         body: JSON.stringify({ notes }),
       }),
     onSuccess: () => {
+      setActionError(null);
       setSelectedTask(null);
       setCompletionNotes('');
       queryClient.invalidateQueries({ queryKey: ['follow-ups'] });
       queryClient.invalidateQueries({ queryKey: ['leads'] });
       queryClient.invalidateQueries({ queryKey: ['admissions-analytics'] });
+    },
+    onError: (err: any) => {
+      setActionError(err.message || 'Failed to complete follow-up task');
     },
   });
 
@@ -62,13 +69,27 @@ export const FollowUpTasks: React.FC = () => {
         </div>
       </div>
 
+      {actionError && (
+        <QueryErrorBanner
+          title="Task update failed"
+          error={actionError}
+          onRetry={() => setActionError(null)}
+        />
+      )}
+
       {/* Task List */}
       <div className="space-y-3">
         {isLoading ? (
-          <div className="py-12 text-center text-slate-400 text-xs">Loading follow-up tasks...</div>
+          <LoadingPanel message="Loading follow-up tasks..." />
+        ) : isError ? (
+          <QueryErrorBanner
+            title="Unable to load follow-up tasks"
+            error={error}
+            onRetry={() => refetch()}
+          />
         ) : tasks.length === 0 ? (
-          <div className="glass-panel py-12 text-center text-slate-400 text-xs rounded-2xl border border-slate-800">
-            No {statusFilter.toLowerCase()} follow-up tasks.
+          <div className="glass-panel rounded-2xl border border-slate-800">
+            <EmptyPanel message={`No ${statusFilter.toLowerCase()} follow-up tasks.`} />
           </div>
         ) : (
           tasks.map((task: any) => (

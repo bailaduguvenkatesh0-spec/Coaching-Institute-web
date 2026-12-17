@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchApi } from '../lib/api.js';
 import { Badge } from '../components/common/Badge.js';
+import { QueryErrorBanner, LoadingPanel, EmptyPanel } from '../components/common/QueryState.js';
 import { ClipboardList, CheckCircle2, Clock, AlertTriangle, User } from 'lucide-react';
 
 export const CoordinatorTasks: React.FC = () => {
@@ -10,7 +11,9 @@ export const CoordinatorTasks: React.FC = () => {
   const [selectedTask, setSelectedTask] = useState<any>(null);
   const [resolutionNotes, setResolutionNotes] = useState('');
 
-  const { data, isLoading } = useQuery({
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['coordinator-tasks', statusFilter],
     queryFn: () => fetchApi(`/api/intervention-tasks?status=${statusFilter}`),
   });
@@ -22,10 +25,14 @@ export const CoordinatorTasks: React.FC = () => {
         body: JSON.stringify({ status, notes, resolutionReason: notes }),
       }),
     onSuccess: () => {
+      setActionError(null);
       setSelectedTask(null);
       setResolutionNotes('');
       queryClient.invalidateQueries({ queryKey: ['coordinator-tasks'] });
       queryClient.invalidateQueries({ queryKey: ['academic-analytics'] });
+    },
+    onError: (err: any) => {
+      setActionError(err.message || 'Failed to update intervention task');
     },
   });
 
@@ -61,13 +68,27 @@ export const CoordinatorTasks: React.FC = () => {
         </div>
       </div>
 
+      {actionError && (
+        <QueryErrorBanner
+          title="Task update failed"
+          error={actionError}
+          onRetry={() => setActionError(null)}
+        />
+      )}
+
       {/* Task Cards */}
       <div className="space-y-3">
         {isLoading ? (
-          <div className="py-12 text-center text-slate-400 text-xs">Loading intervention tasks...</div>
+          <LoadingPanel message="Loading intervention tasks..." />
+        ) : isError ? (
+          <QueryErrorBanner
+            title="Unable to load intervention tasks"
+            error={error}
+            onRetry={() => refetch()}
+          />
         ) : tasks.length === 0 ? (
-          <div className="glass-panel py-12 text-center text-slate-400 text-xs rounded-2xl border border-slate-800">
-            No {statusFilter.toLowerCase()} tasks found.
+          <div className="glass-panel rounded-2xl border border-slate-800">
+            <EmptyPanel message={`No ${statusFilter.toLowerCase()} tasks found.`} />
           </div>
         ) : (
           tasks.map((task: any) => (

@@ -1,52 +1,105 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { store } from '../store/index.js';
+import { getPrisma } from '../prisma.js';
 import { logger } from '../logger.js';
 
-export function idempotency(
+export async function idempotency(
   req: Request,
   res: Response,
   next: NextFunction
 ) {
-  // Extract key from header or body
+  // Only apply idempotency to mutating requests
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    return next();
+  }
+
   const idempotencyKey =
     (req.headers['x-idempotency-key'] as string) ||
     (req.body && req.body.idempotencyKey);
 
-  if (!idempotencyKey) {
+  if (!idempotencyKey || typeof idempotencyKey !== 'string') {
     return next();
   }
 
-  // Check if we have an existing record for this idempotency key
-  const existing = store.getIdempotency(idempotencyKey);
-  if (existing) {
-    logger.info({ idempotencyKey, endpoint: req.originalUrl }, 'Idempotent request replay detected');
-    res.setHeader('X-Idempotent-Replay', 'true');
-    return res.status(existing.responseStatus).json(existing.responseBody);
+  const normalizedKey = idempotencyKey.trim();
+  if (!normalizedKey) {
+    return next();
   }
 
-  // Compute request hash
   const requestHash = crypto
     .createHash('sha256')
-    .update(JSON.stringify(req.body || {}))
+    .update(`${req.method}:${req.originalUrl}:${JSON.stringify(req.body || {})}`)
     .digest('hex');
 
-  // Intercept response to store result
-  const originalJson = res.json.bind(res);
-  res.json = (body: any) => {
+  const prisma = getPrisma();
+
+  if (prisma) {
     try {
-      // Only cache successful or completed client responses (2xx / 4xx)
-      if (res.statusCode < 500) {
-        store.setIdempotency({
-          idempotencyKey,
-          endpoint: req.originalUrl,
-          requestHash,
-          responseStatus: res.statusCode,
-          responseBody: body,
+      const existing = await prisma.idempotencyRecord.findUnique({
+        where: { idempotencyKey: normalizedKey },
+      });
+
+      if (existing) {
+        if (existing.requestHash !== requestHash) {
+          return res.status(409).json({
+            success: false,
+            error: 'Idempotency key reuse with different request payload is not allowed.',
+          });
+        }
+        logger.info({ idempotencyKey: normalizedKey, endpoint: req.originalUrl }, 'PostgreSQL idempotent replay');
+        res.setHeader('X-Idempotent-Replay', 'true');
+        return res.status(existing.responseStatus).json(existing.responseBody);
+      }
+    } catch (err: any) {
+      logger.warn({ err: err.message }, 'Idempotency lookup error in PostgreSQL');
+    }
+  } else {
+    const existing = store.getIdempotency(normalizedKey);
+    if (existing) {
+      if (existing.requestHash && existing.requestHash !== requestHash) {
+        return res.status(409).json({
+          success: false,
+          error: 'Idempotency key reuse with different request payload is not allowed.',
         });
       }
-    } catch (e) {
-      logger.error({ err: e }, 'Failed to persist idempotency record');
+      logger.info({ idempotencyKey: normalizedKey, endpoint: req.originalUrl }, 'Idempotent request replay detected');
+      res.setHeader('X-Idempotent-Replay', 'true');
+      return res.status(existing.responseStatus).json(existing.responseBody);
+    }
+  }
+
+  // Intercept response to persist idempotency record
+  const originalJson = res.json.bind(res);
+  res.json = (body: any) => {
+    if (res.statusCode < 500) {
+      if (prisma) {
+        prisma.idempotencyRecord
+          .upsert({
+            where: { idempotencyKey: normalizedKey },
+            update: {},
+            create: {
+              idempotencyKey: normalizedKey,
+              endpoint: req.originalUrl,
+              requestHash,
+              responseStatus: res.statusCode,
+              responseBody: body ?? {},
+            },
+          })
+          .catch((e: any) => logger.warn({ err: e.message }, 'Failed to persist idempotency record to PostgreSQL'));
+      } else {
+        try {
+          store.setIdempotency({
+            idempotencyKey: normalizedKey,
+            endpoint: req.originalUrl,
+            requestHash,
+            responseStatus: res.statusCode,
+            responseBody: body,
+          });
+        } catch (e: any) {
+          logger.error({ err: e.message }, 'Failed to persist idempotency record');
+        }
+      }
     }
     return originalJson(body);
   };

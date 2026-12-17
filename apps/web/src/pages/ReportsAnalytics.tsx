@@ -2,6 +2,7 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchApi } from '../lib/api.js';
 import { Badge } from '../components/common/Badge.js';
+import { QueryErrorBanner, LoadingPanel, EmptyPanel } from '../components/common/QueryState.js';
 import {
   BarChart,
   Bar,
@@ -9,20 +10,27 @@ import {
   YAxis,
   Tooltip,
   ResponsiveContainer,
-  LineChart,
-  Line,
-  CartesianGrid,
-  Legend,
 } from 'recharts';
-import { BarChart3, TrendingUp, Target, Award, BookOpen, Clock } from 'lucide-react';
 
 export const ReportsAnalytics: React.FC = () => {
-  const { data: admData, isLoading: admLoading } = useQuery({
+  const {
+    data: admData,
+    isLoading: admLoading,
+    isError: admError,
+    error: admErrObj,
+    refetch: refetchAdm,
+  } = useQuery({
     queryKey: ['admissions-analytics'],
     queryFn: () => fetchApi('/api/admissions/analytics'),
   });
 
-  const { data: acadData, isLoading: acadLoading } = useQuery({
+  const {
+    data: acadData,
+    isLoading: acadLoading,
+    isError: acadError,
+    error: acadErrObj,
+    refetch: refetchAcad,
+  } = useQuery({
     queryKey: ['academic-analytics'],
     queryFn: () => fetchApi('/api/academic/analytics'),
   });
@@ -43,22 +51,33 @@ export const ReportsAnalytics: React.FC = () => {
         </p>
       </div>
 
+      {(admError || acadError) && (
+        <QueryErrorBanner
+          title="Unable to load consolidated analytics"
+          error={admErrObj || acadErrObj}
+          onRetry={() => {
+            refetchAdm();
+            refetchAcad();
+          }}
+        />
+      )}
+
       {/* Top Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="glass-panel p-5 rounded-2xl border border-slate-800">
           <div className="text-xs font-semibold text-slate-400 uppercase">Conversion Efficiency</div>
           <div className="text-2xl font-black text-emerald-400 mt-2">
-            {admMetrics.conversionRate ?? 0}%
+            {admLoading ? '...' : admError ? '—' : `${admMetrics.conversionRate ?? 0}%`}
           </div>
           <div className="text-[10px] text-slate-400 font-mono mt-1">
-            Enrolled ({admMetrics.enrolled}) / Total Enquiries ({admMetrics.totalEnquiries}) * 100
+            Enrolled ({admMetrics.enrolled ?? 0}) / Total Enquiries ({admMetrics.totalEnquiries ?? 0}) * 100
           </div>
         </div>
 
         <div className="glass-panel p-5 rounded-2xl border border-slate-800">
           <div className="text-xs font-semibold text-slate-400 uppercase">15-Minute SLA Adherence</div>
           <div className="text-2xl font-black text-cyan-400 mt-2">
-            {admMetrics.slaCompliancePercent ?? 100}%
+            {admLoading ? '...' : admError ? '—' : `${admMetrics.slaCompliancePercent ?? 100}%`}
           </div>
           <div className="text-[10px] text-slate-400 font-mono mt-1">
             Follow-ups completed on or before SLA deadline
@@ -68,7 +87,7 @@ export const ReportsAnalytics: React.FC = () => {
         <div className="glass-panel p-5 rounded-2xl border border-slate-800">
           <div className="text-xs font-semibold text-slate-400 uppercase">Institutional Attendance Rate</div>
           <div className="text-2xl font-black text-indigo-400 mt-2">
-            {acadMetrics.overallAttendancePercent ?? 0}%
+            {acadLoading ? '...' : acadError ? '—' : `${acadMetrics.overallAttendancePercent ?? 0}%`}
           </div>
           <div className="text-[10px] text-slate-400 font-mono mt-1">
             Formula: (present + excused) / (held - excused) * 100
@@ -120,7 +139,13 @@ export const ReportsAnalytics: React.FC = () => {
           <h3 className="text-sm font-bold text-white mb-1">Admissions Funnel Progression</h3>
           <p className="text-xs text-slate-400 mb-4">Volume distribution across pipeline milestones</p>
           <div className="h-64">
-            {admMetrics.stageDistribution && (
+            {admLoading ? (
+              <LoadingPanel message="Loading admissions funnel..." />
+            ) : admError ? (
+              <QueryErrorBanner compact title="Admissions chart error" error={admErrObj} onRetry={() => refetchAdm()} />
+            ) : !admMetrics.stageDistribution || admMetrics.stageDistribution.length === 0 ? (
+              <EmptyPanel message="No admissions pipeline records yet." />
+            ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={admMetrics.stageDistribution}>
                   <XAxis dataKey="stage" stroke="#64748b" fontSize={10} tickLine={false} />
@@ -140,7 +165,13 @@ export const ReportsAnalytics: React.FC = () => {
           <h3 className="text-sm font-bold text-white mb-1">Batch Attendance Adherence</h3>
           <p className="text-xs text-slate-400 mb-4">Percentage vs. 75% institutional threshold</p>
           <div className="h-64">
-            {acadMetrics.classWise && (
+            {acadLoading ? (
+              <LoadingPanel message="Loading batch attendance..." />
+            ) : acadError ? (
+              <QueryErrorBanner compact title="Attendance chart error" error={acadErrObj} onRetry={() => refetchAcad()} />
+            ) : !acadMetrics.classWise || acadMetrics.classWise.length === 0 ? (
+              <EmptyPanel message="No batch attendance records available." />
+            ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={acadMetrics.classWise}>
                   <XAxis dataKey="classCode" stroke="#64748b" fontSize={10} tickLine={false} />

@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
+import { disconnectPrisma } from './prisma.js';
 
 const app = createApp();
 
@@ -27,7 +28,8 @@ server.on('error', (err: NodeJS.ErrnoException) => {
 // Graceful termination
 const shutdown = (signal: string) => {
   logger.info(`Received ${signal}. Shutting down API server gracefully...`);
-  server.close(() => {
+  server.close(async () => {
+    await disconnectPrisma().catch(() => {});
     logger.info('API server closed cleanly.');
     process.exit(0);
   });

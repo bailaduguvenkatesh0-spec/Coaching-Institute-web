@@ -4,6 +4,7 @@ import { config } from '../config.js';
 import { UserRole } from '@team-b/shared';
 import { store } from '../store/index.js';
 import { getPrisma } from '../prisma.js';
+import { logger } from '../logger.js';
 
 export interface AuthenticatedUser {
   id: string;
@@ -23,12 +24,10 @@ declare global {
 export async function authenticate(req: Request, res: Response, next: NextFunction) {
   let token: string | undefined;
 
-  // 1. Check cookies (httpOnly)
   if (req.cookies && (req.cookies.token || req.cookies.jwt)) {
     token = req.cookies.token || req.cookies.jwt;
   }
 
-  // 2. Fallback to Authorization header
   if (!token && req.headers.authorization) {
     const parts = req.headers.authorization.split(' ');
     if (parts.length === 2 && parts[0] === 'Bearer') {
@@ -43,45 +42,54 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
     });
   }
 
+  let decoded: any;
   try {
-    const decoded = jwt.verify(token, config.jwtSecret) as any;
-    let user: any = null;
-
-    // Check PostgreSQL first if available
-    const prisma = getPrisma();
-    if (prisma) {
-      try {
-        user = await prisma.user.findUnique({
-          where: { id: decoded.id },
-        });
-      } catch {}
-    }
-
-    // Fallback to in-memory store
-    if (!user) {
-      user = store.getState().users.find((u) => u.id === decoded.id || u.email.toLowerCase() === decoded.email?.toLowerCase());
-    }
-
-    if (!user || user.isActive === false) {
-      return res.status(401).json({
-        success: false,
-        error: 'User account not found or deactivated.',
-      });
-    }
-
-    req.user = {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-    };
-    next();
-  } catch (err) {
+    decoded = jwt.verify(token, config.jwtSecret);
+  } catch {
     return res.status(401).json({
       success: false,
       error: 'Invalid or expired token.',
     });
   }
+
+  const prisma = getPrisma();
+  let user: any = null;
+
+  if (prisma) {
+    try {
+      user = await prisma.user.findUnique({
+        where: { id: decoded.id },
+        select: { id: true, email: true, name: true, role: true, isActive: true },
+      });
+    } catch (err: any) {
+      logger.error({ err: err.message }, 'Authentication DB lookup failed');
+      return res.status(503).json({
+        success: false,
+        error: 'Database service unavailable during authentication.',
+      });
+    }
+  } else {
+    user = store
+      .getState()
+      .users.find(
+        (u) => u.id === decoded.id || u.email.toLowerCase() === decoded.email?.toLowerCase()
+      );
+  }
+
+  if (!user || user.isActive === false) {
+    return res.status(401).json({
+      success: false,
+      error: 'User account not found or deactivated.',
+    });
+  }
+
+  req.user = {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+  };
+  next();
 }
 
 /**
@@ -98,12 +106,10 @@ export function requireRole(...allowedRoles: (UserRole | string)[]) {
     }
 
     const userRole = req.user.role;
-    // Admins always have access
     if (userRole === 'ADMIN') {
       return next();
     }
 
-    // Role aliases & hierarchy
     const roleAliases: Record<string, string[]> = {
       COUNSELLOR: ['COUNSELLOR', 'ADMISSIONS_COUNSELLOR'],
       ADMISSIONS_COUNSELLOR: ['COUNSELLOR', 'ADMISSIONS_COUNSELLOR'],

@@ -5,16 +5,46 @@ dotenv.config();
 // Also load the monorepo-root environment file when running the API workspace locally.
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 
+const env = process.env.NODE_ENV || 'development';
+const DEV_JWT_FALLBACK = 'teamb-super-secure-dev-jwt-secret-key-must-be-long';
+const DEV_COOKIE_FALLBACK = 'teamb-cookie-secret-key';
+const DEV_N8N_FALLBACK = 'teamb-n8n-shared-secret-demo';
+
+if (env === 'production') {
+  const jwt = process.env.JWT_SECRET || '';
+  const cookie = process.env.COOKIE_SECRET || '';
+  const dbUrl = process.env.DATABASE_URL || '';
+  const n8n = process.env.N8N_WEBHOOK_SECRET || process.env.N8N_SHARED_WEBHOOK_SECRET || '';
+
+  const errors: string[] = [];
+  if (!jwt || jwt.length < 32 || jwt === DEV_JWT_FALLBACK || jwt.includes('replace-with')) {
+    errors.push('JWT_SECRET must be set to a strong secret (>= 32 chars) in production');
+  }
+  if (!cookie || cookie.length < 16 || cookie === DEV_COOKIE_FALLBACK || cookie.includes('replace-with')) {
+    errors.push('COOKIE_SECRET must be set to a strong secret in production');
+  }
+  if (!dbUrl || !dbUrl.startsWith('postgres')) {
+    errors.push('DATABASE_URL must be configured for PostgreSQL in production');
+  }
+  if (!n8n || n8n.length < 16 || n8n === DEV_N8N_FALLBACK || n8n.includes('replace-with')) {
+    errors.push('N8N_SHARED_WEBHOOK_SECRET must be set to a strong secret (>= 16 chars) in production');
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`[PRODUCTION CONFIG ERROR] Refusing to start with unsafe configuration: ${errors.join('; ')}`);
+  }
+}
+
 export const config = {
-  env: process.env.NODE_ENV || 'development',
+  env,
   host: process.env.HOST || '0.0.0.0',
   port: parseInt(process.env.PORT || '4000', 10),
-  jwtSecret: process.env.JWT_SECRET || 'teamb-super-secure-dev-jwt-secret-key-must-be-long',
+  jwtSecret: process.env.JWT_SECRET || DEV_JWT_FALLBACK,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
-  cookieSecret: process.env.COOKIE_SECRET || 'teamb-cookie-secret-key',
+  cookieSecret: process.env.COOKIE_SECRET || DEV_COOKIE_FALLBACK,
   databaseUrl: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/teamb_db?schema=public',
   appTimezone: process.env.APP_TIMEZONE || 'Asia/Kolkata',
-  n8nSharedWebhookSecret: process.env.N8N_WEBHOOK_SECRET || process.env.N8N_SHARED_WEBHOOK_SECRET || 'teamb-n8n-shared-secret-demo',
+  n8nSharedWebhookSecret: process.env.N8N_WEBHOOK_SECRET || process.env.N8N_SHARED_WEBHOOK_SECRET || DEV_N8N_FALLBACK,
   llmProvider: process.env.LLM_PROVIDER || 'mock',
   frontendUrl: process.env.FRONTEND_URL || process.env.APP_URL || 'http://localhost:5173',
   corsOrigins: (process.env.CORS_ORIGINS || process.env.CORS_ORIGIN || process.env.FRONTEND_URL || process.env.APP_URL || 'http://localhost:5173')

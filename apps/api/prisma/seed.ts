@@ -11,6 +11,7 @@ import {
 } from '../src/store/seedData.js';
 
 import { seed100Students } from './seed-students.js';
+import { seedAcademicData } from './seed-academic.js';
 
 const prisma = new PrismaClient();
 
@@ -105,14 +106,17 @@ async function main() {
   for (const s of SEED_STUDENTS) {
     const student = await prisma.student.upsert({
       where: { studentIdNumber: s.studentIdNumber },
-      update: { name: s.name, email: s.email, phone: s.phone },
+      update: {},
       create: {
         id: s.id,
         studentIdNumber: s.studentIdNumber,
+        studentId: s.studentIdNumber,
         name: s.name,
+        fullName: s.name,
         email: s.email,
         phone: s.phone,
         enrollmentStatus: s.enrollmentStatus,
+        isDemoData: true,
       },
     });
 
@@ -131,18 +135,25 @@ async function main() {
       },
     });
 
-    const guardian = await prisma.guardian.create({
-      data: {
-        studentId: student.id,
-        name: s.guardian.name,
-        relationship: s.guardian.relationship,
-        email: s.guardian.email,
-        phone: s.guardian.phone,
-      },
+    let guardian = await prisma.guardian.findFirst({
+      where: { studentId: student.id, email: s.guardian.email },
     });
+    if (!guardian) {
+      guardian = await prisma.guardian.create({
+        data: {
+          studentId: student.id,
+          name: s.guardian.name,
+          relationship: s.guardian.relationship,
+          email: s.guardian.email,
+          phone: s.guardian.phone,
+        },
+      });
+    }
 
-    await prisma.guardianPreference.create({
-      data: {
+    await prisma.guardianPreference.upsert({
+      where: { guardianId: guardian.id },
+      update: {},
+      create: {
         guardianId: guardian.id,
         preferredChannel: s.guardian.preferredChannel,
         consentGiven: s.guardian.consentGiven,
@@ -194,7 +205,7 @@ async function main() {
   for (const s of SEED_STAFF) {
     await prisma.staff.upsert({
       where: { staffId: s.staffId },
-      update: { fullName: s.fullName, employmentStatus: s.employmentStatus },
+      update: {},
       create: {
         id: s.id,
         staffId: s.staffId,
@@ -213,6 +224,9 @@ async function main() {
 
   // 8. Seed 100 Demonstration Students & 4 Tech Courses
   await seed100Students();
+
+  // 9. Seed Academic Classes, Attendance, & Evaluated Flags
+  await seedAcademicData();
 
   console.log('--- SEEDING COMPLETED SUCCESSFULLY ---');
 }

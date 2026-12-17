@@ -189,6 +189,8 @@ model Lead {
   @@index([phone])
   @@index([stage])
   @@index([scoreCategory])
+  @@index([assignedCounsellorId])
+  @@index([createdAt])
   @@map("leads")
 }
 
@@ -379,7 +381,7 @@ model Student {
   feeStatus        FeeStatus      @default(PENDING)
   studentStatus    StudentStatus  @default(ACTIVE)
   enrollmentStatus String         @default("ACTIVE") // ACTIVE, SUSPENDED, GRADUATED
-  isDemoData       Boolean        @default(true)
+  isDemoData       Boolean        @default(false)
   convertedFromLeadId String?
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
@@ -506,6 +508,7 @@ model AttendanceRecord {
 
   @@unique([studentId, classId, date])
   @@index([studentId, date])
+  @@index([classId, date])
   @@map("attendance_records")
 }
 
@@ -672,7 +675,19 @@ model MessageApproval {
 
   @@index([status])
   @@index([studentId])
+  @@index([guardianId])
   @@map("message_approvals")
+}
+
+model AutomationRun {
+  id           String   @id @default(uuid())
+  workflowName String
+  status       String   @default("SUCCESS") // SUCCESS, PARTIAL_SUCCESS, FAILED
+  details      Json?
+  timestamp    DateTime @default(now())
+
+  @@index([timestamp])
+  @@map("automation_runs")
 }
 
 // -----------------------------------------------------------------------------

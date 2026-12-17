@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchApi } from '../lib/api.js';
 import { Badge } from '../components/common/Badge.js';
+import { QueryErrorBanner } from '../components/common/QueryState.js';
 import {
   UploadCloud,
   FileText,
@@ -26,7 +27,13 @@ export const AttendanceImport: React.FC = () => {
   const [validationResult, setValidationResult] = useState<any>(null);
 
   // Fetch Import Batches History
-  const { data: batchesData, isLoading: batchesLoading } = useQuery({
+  const {
+    data: batchesData,
+    isLoading: batchesLoading,
+    isError: batchesError,
+    error: batchesErrObj,
+    refetch: refetchBatches,
+  } = useQuery({
     queryKey: ['import-batches'],
     queryFn: () => fetchApi('/api/imports'),
   });
@@ -96,6 +103,14 @@ export const AttendanceImport: React.FC = () => {
           <span>Download Sample CSV</span>
         </button>
       </div>
+
+      {/* Import Errors & Batch History */}
+      {importMutation.isError && (
+        <QueryErrorBanner title="Attendance CSV import failed" error={importMutation.error} />
+      )}
+      {batchesError && (
+        <QueryErrorBanner title="Unable to load import batch history" error={batchesErrObj} onRetry={() => refetchBatches()} />
+      )}
 
       {/* Main Upload / Paste Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

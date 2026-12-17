@@ -4,26 +4,19 @@ import { getPrisma } from '../prisma.js';
 import { store } from '../store/index.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { logger } from '../logger.js';
+import { recordAuditLog } from '../utils/audit.js';
 import { randomUUID } from 'crypto';
 
 const router = Router();
+const STAFF_READ_ROLES = ['ADMIN', 'MANAGER', 'ACADEMIC_COORDINATOR', 'COUNSELLOR', 'ADMISSIONS_COUNSELLOR', 'FACULTY', 'TEACHER', 'ACCOUNTANT'];
 
 // GET /api/staff/stats (Dynamic metrics)
-router.get('/staff/stats', authenticate, async (req: Request, res: Response) => {
+router.get('/staff/stats', authenticate, requireRole(...STAFF_READ_ROLES), async (req: Request, res: Response) => {
   try {
     const prisma = getPrisma();
-    let staffList: any[] = [];
-
-    if (prisma) {
-      try {
-        staffList = await prisma.staff.findMany();
-      } catch (dbErr) {
-        logger.warn({ err: dbErr }, 'Failed to fetch staff stats from DB, falling back to memory store');
-        staffList = store.staff || [];
-      }
-    } else {
-      staffList = store.staff || [];
-    }
+    const staffList: any[] = prisma
+      ? await prisma.staff.findMany()
+      : store.staff || [];
 
     const total = staffList.length;
     const active = staffList.filter((s) => s.employmentStatus === 'ACTIVE').length;
@@ -45,53 +38,74 @@ router.get('/staff/stats', authenticate, async (req: Request, res: Response) => 
       },
     });
   } catch (err: any) {
-    logger.error({ err }, 'Error calculating staff stats');
+    logger.error({ err: err.message }, 'Error calculating staff stats');
     return res.status(500).json({ success: false, error: 'Failed to calculate staff statistics' });
   }
 });
 
 // GET /api/staff (List with search and filters)
-router.get('/staff', authenticate, async (req: Request, res: Response) => {
+router.get('/staff', authenticate, requireRole(...STAFF_READ_ROLES), async (req: Request, res: Response) => {
   try {
-    const { search, department, status } = req.query;
+    const { search, department, status, designation } = req.query;
     const prisma = getPrisma();
     let staffList: any[] = [];
 
     if (prisma) {
-      try {
-        staffList = await prisma.staff.findMany({
-          orderBy: { staffId: 'asc' },
-        });
-      } catch (dbErr) {
-        logger.warn({ err: dbErr }, 'Failed to query staff from DB, falling back to memory store');
-        staffList = [...(store.staff || [])];
+      const where: any = {};
+      if (department && typeof department === 'string' && department !== 'ALL') {
+        if (department.trim().toLowerCase() === 'unassigned') {
+          where.department = null;
+        } else {
+          where.department = { equals: department.trim(), mode: 'insensitive' };
+        }
       }
+      if (designation && typeof designation === 'string' && designation !== 'ALL') {
+        where.designation = { contains: designation.trim(), mode: 'insensitive' };
+      }
+      if (status && typeof status === 'string' && status !== 'ALL') {
+        where.employmentStatus = status.trim().toUpperCase();
+      }
+      if (search && typeof search === 'string' && search.trim()) {
+        const q = search.trim();
+        where.OR = [
+          { fullName: { contains: q, mode: 'insensitive' } },
+          { staffId: { contains: q, mode: 'insensitive' } },
+          { email: { contains: q, mode: 'insensitive' } },
+          { designation: { contains: q, mode: 'insensitive' } },
+        ];
+      }
+
+      staffList = await prisma.staff.findMany({
+        where,
+        orderBy: { staffId: 'asc' },
+      });
     } else {
       staffList = [...(store.staff || [])];
-    }
-
-    // Apply filtering
-    if (search && typeof search === 'string') {
-      const q = search.trim().toLowerCase();
-      staffList = staffList.filter(
-        (s) =>
-          (s.fullName && s.fullName.toLowerCase().includes(q)) ||
-          (s.staffId && s.staffId.toLowerCase().includes(q)) ||
-          (s.email && s.email.toLowerCase().includes(q)) ||
-          (s.designation && s.designation.toLowerCase().includes(q))
-      );
-    }
-
-    if (department && typeof department === 'string' && department !== 'ALL') {
-      staffList = staffList.filter(
-        (s) => (s.department || '').toLowerCase() === department.trim().toLowerCase()
-      );
-    }
-
-    if (status && typeof status === 'string' && status !== 'ALL') {
-      staffList = staffList.filter(
-        (s) => s.employmentStatus.toUpperCase() === status.trim().toUpperCase()
-      );
+      if (search && typeof search === 'string') {
+        const q = search.trim().toLowerCase();
+        staffList = staffList.filter(
+          (s) =>
+            (s.fullName && s.fullName.toLowerCase().includes(q)) ||
+            (s.staffId && s.staffId.toLowerCase().includes(q)) ||
+            (s.email && s.email.toLowerCase().includes(q)) ||
+            (s.designation && s.designation.toLowerCase().includes(q))
+        );
+      }
+      if (department && typeof department === 'string' && department !== 'ALL') {
+        staffList = staffList.filter(
+          (s) => (s.department || 'Unassigned').toLowerCase() === department.trim().toLowerCase()
+        );
+      }
+      if (designation && typeof designation === 'string' && designation !== 'ALL') {
+        staffList = staffList.filter(
+          (s) => (s.designation || '').toLowerCase().includes(designation.trim().toLowerCase())
+        );
+      }
+      if (status && typeof status === 'string' && status !== 'ALL') {
+        staffList = staffList.filter(
+          (s) => s.employmentStatus.toUpperCase() === status.trim().toUpperCase()
+        );
+      }
     }
 
     return res.json({
@@ -100,31 +114,19 @@ router.get('/staff', authenticate, async (req: Request, res: Response) => {
       data: staffList,
     });
   } catch (err: any) {
-    logger.error({ err }, 'Error fetching staff records');
+    logger.error({ err: err.message }, 'Error fetching staff records');
     return res.status(500).json({ success: false, error: 'Failed to fetch staff members' });
   }
 });
 
 // GET /api/staff/:id (Single profile)
-router.get('/staff/:id', authenticate, async (req: Request, res: Response) => {
+router.get('/staff/:id', authenticate, requireRole(...STAFF_READ_ROLES), async (req: Request, res: Response) => {
   const { id } = req.params;
   try {
     const prisma = getPrisma();
-    let member: any = null;
-
-    if (prisma) {
-      try {
-        member = await prisma.staff.findFirst({
-          where: {
-            OR: [{ id }, { staffId: id }],
-          },
-        });
-      } catch (dbErr) {
-        member = store.staff.find((s) => s.id === id || s.staffId === id);
-      }
-    } else {
-      member = store.staff.find((s) => s.id === id || s.staffId === id);
-    }
+    const member = prisma
+      ? await prisma.staff.findFirst({ where: { OR: [{ id }, { staffId: id }] } })
+      : store.staff.find((s) => s.id === id || s.staffId === id);
 
     if (!member) {
       return res.status(404).json({ success: false, error: 'Staff member not found' });
@@ -132,7 +134,7 @@ router.get('/staff/:id', authenticate, async (req: Request, res: Response) => {
 
     return res.json({ success: true, data: member });
   } catch (err: any) {
-    logger.error({ err }, 'Error fetching staff profile');
+    logger.error({ err: err.message }, 'Error fetching staff profile');
     return res.status(500).json({ success: false, error: 'Failed to retrieve staff member' });
   }
 });
@@ -150,34 +152,57 @@ router.post('/staff', authenticate, requireRole('ADMIN'), async (req: Request, r
 
   const data = parsed.data;
   const staffId = data.staffId.trim().toUpperCase();
+  const normalizedEmail = data.email ? data.email.trim().toLowerCase() : null;
 
   try {
     const prisma = getPrisma();
 
-    // Check for duplicate staffId
     if (prisma) {
-      try {
-        const existing = await prisma.staff.findUnique({ where: { staffId } });
-        if (existing) {
+      const existing = await prisma.staff.findUnique({ where: { staffId } });
+      if (existing) {
+        return res.status(409).json({
+          success: false,
+          error: `Staff member with ID '${staffId}' already exists`,
+        });
+      }
+      if (normalizedEmail) {
+        const emailExisting = await prisma.staff.findUnique({ where: { email: normalizedEmail } });
+        if (emailExisting) {
           return res.status(409).json({
             success: false,
-            error: `Staff member with ID '${staffId}' already exists`,
+            error: `Staff member with email '${normalizedEmail}' already exists`,
           });
         }
-        if (data.email) {
-          const emailExisting = await prisma.staff.findUnique({ where: { email: data.email } });
-          if (emailExisting) {
-            return res.status(409).json({
-              success: false,
-              error: `Staff member with email '${data.email}' already exists`,
-            });
-          }
-        }
-      } catch (dbErr) {
-        logger.warn({ err: dbErr }, 'Prisma uniqueness check bypassed');
       }
+
+      const created = await prisma.staff.create({
+        data: {
+          id: randomUUID(),
+          staffId,
+          fullName: data.fullName.trim(),
+          email: normalizedEmail,
+          phone: data.phone ? data.phone.trim() : null,
+          designation: data.designation ? data.designation.trim() : null,
+          department: data.department ? data.department.trim() : null,
+          joiningDate: data.joiningDate ? new Date(data.joiningDate) : null,
+          employmentStatus: data.employmentStatus as any,
+        },
+      });
+
+      await recordAuditLog({
+        userId: req.user?.id,
+        userEmail: req.user?.email,
+        action: 'STAFF_CREATED',
+        entityType: 'Staff',
+        entityId: created.id,
+        details: { staffId: created.staffId, fullName: created.fullName },
+        ipAddress: req.ip,
+      });
+
+      return res.status(201).json({ success: true, data: created });
     }
 
+    // In-memory test path
     const inMemoryExisting = store.staff.find((s) => s.staffId.toUpperCase() === staffId);
     if (inMemoryExisting) {
       return res.status(409).json({
@@ -190,7 +215,7 @@ router.post('/staff', authenticate, requireRole('ADMIN'), async (req: Request, r
       id: randomUUID(),
       staffId,
       fullName: data.fullName.trim(),
-      email: data.email ? data.email.trim().toLowerCase() : null,
+      email: normalizedEmail,
       phone: data.phone ? data.phone.trim() : null,
       designation: data.designation ? data.designation.trim() : null,
       department: data.department ? data.department.trim() : null,
@@ -200,35 +225,14 @@ router.post('/staff', authenticate, requireRole('ADMIN'), async (req: Request, r
       updatedAt: new Date().toISOString(),
     };
 
-    if (prisma) {
-      try {
-        const created = await prisma.staff.create({
-          data: {
-            id: newRecord.id,
-            staffId: newRecord.staffId,
-            fullName: newRecord.fullName,
-            email: newRecord.email,
-            phone: newRecord.phone,
-            designation: newRecord.designation,
-            department: newRecord.department,
-            joiningDate: newRecord.joiningDate ? new Date(newRecord.joiningDate) : null,
-            employmentStatus: newRecord.employmentStatus as any,
-            createdAt: new Date(newRecord.createdAt),
-            updatedAt: new Date(newRecord.updatedAt),
-          },
-        });
-        store.staff.push({ ...created, joiningDate: created.joiningDate?.toISOString() || null });
-        return res.status(201).json({ success: true, data: created });
-      } catch (dbErr: any) {
-        logger.warn({ err: dbErr }, 'DB insert failed, storing in memory store');
-      }
-    }
-
     store.staff.push(newRecord);
     return res.status(201).json({ success: true, data: newRecord });
   } catch (err: any) {
-    logger.error({ err }, 'Error creating staff record');
-    return res.status(500).json({ success: false, error: err.message || 'Failed to create staff member' });
+    logger.error({ err: err.message }, 'Error creating staff record');
+    if (err.code === 'P2002') {
+      return res.status(409).json({ success: false, error: 'Duplicate Staff ID or Email' });
+    }
+    return res.status(500).json({ success: false, error: 'Failed to create staff member' });
   }
 });
 
@@ -248,90 +252,79 @@ router.put('/staff/:id', authenticate, requireRole('ADMIN'), async (req: Request
 
   try {
     const prisma = getPrisma();
-    let currentStaff: any = null;
 
     if (prisma) {
-      try {
-        currentStaff = await prisma.staff.findFirst({
-          where: { OR: [{ id }, { staffId: id }] },
-        });
-      } catch (dbErr) {
-        currentStaff = store.staff.find((s) => s.id === id || s.staffId === id);
+      const currentStaff = await prisma.staff.findFirst({
+        where: { OR: [{ id }, { staffId: id }] },
+      });
+
+      if (!currentStaff) {
+        return res.status(404).json({ success: false, error: 'Staff member not found' });
       }
-    } else {
-      currentStaff = store.staff.find((s) => s.id === id || s.staffId === id);
-    }
 
-    if (!currentStaff) {
-      return res.status(404).json({ success: false, error: 'Staff member not found' });
-    }
+      const normalizedEmail =
+        data.email !== undefined ? (data.email ? data.email.trim().toLowerCase() : null) : currentStaff.email;
 
-    // Check email uniqueness if email is changed
-    if (data.email && data.email !== currentStaff.email && prisma) {
-      try {
+      if (normalizedEmail && normalizedEmail !== currentStaff.email) {
         const conflict = await prisma.staff.findFirst({
-          where: { email: data.email, NOT: { id: currentStaff.id } },
+          where: { email: normalizedEmail, NOT: { id: currentStaff.id } },
         });
         if (conflict) {
           return res.status(409).json({
             success: false,
-            error: `Another staff member is already registered with email '${data.email}'`,
+            error: `Another staff member is already registered with email '${normalizedEmail}'`,
           });
         }
-      } catch (e) {
-        // ignore
       }
+
+      const updated = await prisma.staff.update({
+        where: { id: currentStaff.id },
+        data: {
+          fullName: data.fullName !== undefined ? data.fullName.trim() : currentStaff.fullName,
+          email: normalizedEmail,
+          phone: data.phone !== undefined ? (data.phone ? data.phone.trim() : null) : currentStaff.phone,
+          designation: data.designation !== undefined ? (data.designation ? data.designation.trim() : null) : currentStaff.designation,
+          department: data.department !== undefined ? (data.department ? data.department.trim() : null) : currentStaff.department,
+          joiningDate: data.joiningDate !== undefined ? (data.joiningDate ? new Date(data.joiningDate) : null) : currentStaff.joiningDate,
+          employmentStatus: data.employmentStatus !== undefined ? (data.employmentStatus as any) : currentStaff.employmentStatus,
+        },
+      });
+
+      await recordAuditLog({
+        userId: req.user?.id,
+        userEmail: req.user?.email,
+        action: 'STAFF_UPDATED',
+        entityType: 'Staff',
+        entityId: updated.id,
+        details: { staffId: updated.staffId, changes: Object.keys(data) },
+        ipAddress: req.ip,
+      });
+
+      return res.json({ success: true, data: updated });
     }
 
+    // In-memory test path
+    const idx = store.staff.findIndex((s) => s.id === id || s.staffId === id);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, error: 'Staff member not found' });
+    }
+
+    const currentStaff = store.staff[idx];
     const updatedData = {
       fullName: data.fullName !== undefined ? data.fullName.trim() : currentStaff.fullName,
       email: data.email !== undefined ? (data.email ? data.email.trim().toLowerCase() : null) : currentStaff.email,
       phone: data.phone !== undefined ? (data.phone ? data.phone.trim() : null) : currentStaff.phone,
       designation: data.designation !== undefined ? (data.designation ? data.designation.trim() : null) : currentStaff.designation,
       department: data.department !== undefined ? (data.department ? data.department.trim() : null) : currentStaff.department,
-      joiningDate: data.joiningDate !== undefined ? (data.joiningDate ? new Date(data.joiningDate) : null) : currentStaff.joiningDate,
+      joiningDate: data.joiningDate !== undefined ? (data.joiningDate ? new Date(data.joiningDate).toISOString() : null) : currentStaff.joiningDate,
       employmentStatus: data.employmentStatus !== undefined ? (data.employmentStatus as any) : currentStaff.employmentStatus,
-      updatedAt: new Date(),
+      updatedAt: new Date().toISOString(),
     };
-
-    if (prisma) {
-      try {
-        const updated = await prisma.staff.update({
-          where: { id: currentStaff.id },
-          data: updatedData,
-        });
-
-        // Update in memory store as well
-        const idx = store.staff.findIndex((s) => s.id === currentStaff.id || s.staffId === currentStaff.staffId);
-        if (idx !== -1) {
-          store.staff[idx] = {
-            ...updated,
-            joiningDate: updated.joiningDate ? updated.joiningDate.toISOString() : null,
-          };
-        }
-
-        return res.json({ success: true, data: updated });
-      } catch (dbErr) {
-        logger.warn({ err: dbErr }, 'DB update failed, updating memory store');
-      }
-    }
-
-    // Memory update
-    const idx = store.staff.findIndex((s) => s.id === currentStaff.id || s.staffId === currentStaff.staffId);
-    if (idx !== -1) {
-      store.staff[idx] = {
-        ...store.staff[idx],
-        ...updatedData,
-        joiningDate: updatedData.joiningDate ? updatedData.joiningDate.toISOString() : null,
-        updatedAt: updatedData.updatedAt.toISOString(),
-      };
-      return res.json({ success: true, data: store.staff[idx] });
-    }
-
-    return res.json({ success: true, data: { ...currentStaff, ...updatedData } });
+    store.staff[idx] = { ...currentStaff, ...updatedData };
+    return res.json({ success: true, data: store.staff[idx] });
   } catch (err: any) {
-    logger.error({ err }, 'Error updating staff member');
-    return res.status(500).json({ success: false, error: err.message || 'Failed to update staff member' });
+    logger.error({ err: err.message }, 'Error updating staff member');
+    return res.status(500).json({ success: false, error: 'Failed to update staff member' });
   }
 });
 
@@ -342,60 +335,72 @@ router.delete('/staff/:id', authenticate, requireRole('ADMIN'), async (req: Requ
 
   try {
     const prisma = getPrisma();
-    let currentStaff: any = null;
 
     if (prisma) {
-      try {
-        currentStaff = await prisma.staff.findFirst({
-          where: { OR: [{ id }, { staffId: id }] },
-        });
-      } catch (dbErr) {
-        currentStaff = store.staff.find((s) => s.id === id || s.staffId === id);
+      const currentStaff = await prisma.staff.findFirst({
+        where: { OR: [{ id }, { staffId: id }] },
+      });
+
+      if (!currentStaff) {
+        return res.status(404).json({ success: false, error: 'Staff member not found' });
       }
-    } else {
-      currentStaff = store.staff.find((s) => s.id === id || s.staffId === id);
+
+      if (isHardDelete) {
+        await prisma.staff.delete({ where: { id: currentStaff.id } });
+        await recordAuditLog({
+          userId: req.user?.id,
+          userEmail: req.user?.email,
+          action: 'STAFF_DELETED',
+          entityType: 'Staff',
+          entityId: currentStaff.id,
+          details: { staffId: currentStaff.staffId },
+          ipAddress: req.ip,
+        });
+        return res.json({ success: true, message: `Staff member ${currentStaff.staffId} permanently deleted` });
+      } else {
+        const deactivated = await prisma.staff.update({
+          where: { id: currentStaff.id },
+          data: { employmentStatus: 'INACTIVE' },
+        });
+        await recordAuditLog({
+          userId: req.user?.id,
+          userEmail: req.user?.email,
+          action: 'STAFF_DEACTIVATED',
+          entityType: 'Staff',
+          entityId: deactivated.id,
+          details: { staffId: deactivated.staffId },
+          ipAddress: req.ip,
+        });
+        return res.json({
+          success: true,
+          message: `Staff member ${currentStaff.staffId} deactivated successfully`,
+          data: deactivated,
+        });
+      }
     }
 
-    if (!currentStaff) {
+    // In-memory test path
+    const idx = store.staff.findIndex((s) => s.id === id || s.staffId === id);
+    if (idx === -1) {
       return res.status(404).json({ success: false, error: 'Staff member not found' });
     }
+    const currentStaff = store.staff[idx];
 
     if (isHardDelete) {
-      if (prisma) {
-        try {
-          await prisma.staff.delete({ where: { id: currentStaff.id } });
-        } catch (e) {
-          // ignore
-        }
-      }
       store.staff = store.staff.filter((s) => s.id !== currentStaff.id && s.staffId !== currentStaff.staffId);
       return res.json({ success: true, message: `Staff member ${currentStaff.staffId} permanently deleted` });
-    } else {
-      // Soft deactivate
-      if (prisma) {
-        try {
-          await prisma.staff.update({
-            where: { id: currentStaff.id },
-            data: { employmentStatus: 'INACTIVE', updatedAt: new Date() },
-          });
-        } catch (e) {
-          // ignore
-        }
-      }
-      const idx = store.staff.findIndex((s) => s.id === currentStaff.id || s.staffId === currentStaff.staffId);
-      if (idx !== -1) {
-        store.staff[idx].employmentStatus = 'INACTIVE';
-        store.staff[idx].updatedAt = new Date().toISOString();
-      }
-      return res.json({
-        success: true,
-        message: `Staff member ${currentStaff.staffId} deactivated successfully`,
-        data: { ...currentStaff, employmentStatus: 'INACTIVE' },
-      });
     }
+
+    store.staff[idx].employmentStatus = 'INACTIVE';
+    store.staff[idx].updatedAt = new Date().toISOString();
+    return res.json({
+      success: true,
+      message: `Staff member ${currentStaff.staffId} deactivated successfully`,
+      data: store.staff[idx],
+    });
   } catch (err: any) {
-    logger.error({ err }, 'Error deactivating staff member');
-    return res.status(500).json({ success: false, error: err.message || 'Failed to deactivate staff member' });
+    logger.error({ err: err.message }, 'Error deactivating staff member');
+    return res.status(500).json({ success: false, error: 'Failed to deactivate staff member' });
   }
 });
 

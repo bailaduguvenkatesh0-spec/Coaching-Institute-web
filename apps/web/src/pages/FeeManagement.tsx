@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchApi } from '../lib/api.js';
+import { QueryErrorBanner } from '../components/common/QueryState.js';
 import {
   IndianRupee,
   CreditCard,
@@ -34,12 +35,18 @@ export const FeeManagement: React.FC = () => {
     remarks: 'Installment payment',
   });
 
-  const { data: statsData } = useQuery({
+  const {
+    data: statsData,
+    isLoading: statsLoading,
+    isError: statsError,
+    error: statsErrorObj,
+    refetch: refetchStats,
+  } = useQuery({
     queryKey: ['fees-stats'],
     queryFn: () => fetchApi('/api/fees/stats'),
   });
 
-  const { data: feesData, isLoading, refetch } = useQuery({
+  const { data: feesData, isLoading, isError: feesError, error: feesErrorObj, refetch } = useQuery({
     queryKey: ['fees', statusFilter, search],
     queryFn: () => {
       const params = new URLSearchParams();
@@ -75,14 +82,17 @@ export const FeeManagement: React.FC = () => {
   });
 
   const stats = statsData?.stats || {
-    totalFeesExpected: 4500000,
-    totalCollected: 3150000,
-    totalOutstanding: 1350000,
-    collectionRate: 70.0,
-    statusCounts: { PAID: 60, PARTIALLY_PAID: 25, PENDING: 15 },
+    totalFeesExpected: 0,
+    totalCollected: 0,
+    totalOutstanding: 0,
+    collectionRate: 0,
+    statusCounts: { PAID: 0, PARTIALLY_PAID: 0, PENDING: 0 },
   };
-
   const fees = feesData?.fees || [];
+  const totalAccounts =
+    (stats.statusCounts?.PAID || 0) +
+    (stats.statusCounts?.PARTIALLY_PAID || 0) +
+    (stats.statusCounts?.PENDING || 0);
 
   return (
     <div className="space-y-6">
@@ -92,7 +102,7 @@ export const FeeManagement: React.FC = () => {
           <div className="flex items-center space-x-3">
             <h1 className="text-xl font-bold text-white tracking-tight">Fee Ledger & Payment Collection</h1>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono">
-              ₹{(stats.totalCollected / 100000).toFixed(1)}L Collected
+              {statsLoading ? 'Loading...' : statsError ? '—' : `₹${(stats.totalCollected / 100000).toFixed(1)}L Collected`}
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
@@ -109,6 +119,17 @@ export const FeeManagement: React.FC = () => {
         </button>
       </div>
 
+      {(statsError || feesError) && (
+        <QueryErrorBanner
+          title="Unable to load fee ledger data"
+          error={statsErrorObj || feesErrorObj}
+          onRetry={() => {
+            refetchStats();
+            refetch();
+          }}
+        />
+      )}
+
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="glass-panel p-4 rounded-xl border border-slate-800">
@@ -116,8 +137,10 @@ export const FeeManagement: React.FC = () => {
             <p className="text-[11px] font-medium text-slate-400">Total Expected Fees</p>
             <IndianRupee className="w-4 h-4 text-cyan-400" />
           </div>
-          <p className="text-2xl font-bold text-white mt-1">₹{Number(stats.totalFeesExpected).toLocaleString('en-IN')}</p>
-          <p className="text-[10px] text-slate-500 mt-1">Across 100 registered students</p>
+          <p className="text-2xl font-bold text-white mt-1">
+            {statsLoading ? '...' : statsError ? '—' : `₹${Number(stats.totalFeesExpected).toLocaleString('en-IN')}`}
+          </p>
+          <p className="text-[10px] text-slate-500 mt-1">Across {totalAccounts} ledger accounts</p>
         </div>
 
         <div className="glass-panel p-4 rounded-xl border border-slate-800">
@@ -125,8 +148,10 @@ export const FeeManagement: React.FC = () => {
             <p className="text-[11px] font-medium text-slate-400">Total Collected</p>
             <CheckCircle className="w-4 h-4 text-emerald-400" />
           </div>
-          <p className="text-2xl font-bold text-emerald-400 mt-1">₹{Number(stats.totalCollected).toLocaleString('en-IN')}</p>
-          <p className="text-[10px] text-emerald-400/80 mt-1">{stats.collectionRate}% Collection Rate</p>
+          <p className="text-2xl font-bold text-emerald-400 mt-1">
+            {statsLoading ? '...' : statsError ? '—' : `₹${Number(stats.totalCollected).toLocaleString('en-IN')}`}
+          </p>
+          <p className="text-[10px] text-emerald-400/80 mt-1">{statsError ? '—' : `${stats.collectionRate}%`} Collection Rate</p>
         </div>
 
         <div className="glass-panel p-4 rounded-xl border border-slate-800">
@@ -134,7 +159,9 @@ export const FeeManagement: React.FC = () => {
             <p className="text-[11px] font-medium text-slate-400">Total Outstanding Balance</p>
             <AlertCircle className="w-4 h-4 text-rose-400" />
           </div>
-          <p className="text-2xl font-bold text-rose-400 mt-1">₹{Number(stats.totalOutstanding).toLocaleString('en-IN')}</p>
+          <p className="text-2xl font-bold text-rose-400 mt-1">
+            {statsLoading ? '...' : statsError ? '—' : `₹${Number(stats.totalOutstanding).toLocaleString('en-IN')}`}
+          </p>
           <p className="text-[10px] text-rose-400/80 mt-1">{stats.statusCounts?.PENDING || 0} unpaid accounts</p>
         </div>
 

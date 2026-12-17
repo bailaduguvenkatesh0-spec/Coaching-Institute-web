@@ -1,17 +1,14 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { fetchApi } from '../lib/api.js';
+import { fetchApi, isDemoModeActive } from '../lib/api.js';
 import { Badge } from '../components/common/Badge.js';
+import { QueryErrorBanner, EmptyPanel, LoadingPanel } from '../components/common/QueryState.js';
 import {
   Users,
   Target,
-  Clock,
   AlertTriangle,
   GraduationCap,
-  Sparkles,
-  TrendingUp,
-  CheckCircle2,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -20,39 +17,35 @@ import {
   XAxis,
   YAxis,
   Tooltip,
-  Cell,
-  PieChart,
-  Pie,
 } from 'recharts';
 
 export const OverviewDashboard: React.FC = () => {
-  const { data: admData, isLoading: admLoading } = useQuery({
+  const {
+    data: admData,
+    isLoading: admLoading,
+    isError: admError,
+    error: admErrorObj,
+    refetch: refetchAdm,
+  } = useQuery({
     queryKey: ['admissions-analytics'],
     queryFn: () => fetchApi('/api/admissions/analytics'),
   });
 
-  const { data: acadData, isLoading: acadLoading } = useQuery({
+  const {
+    data: acadData,
+    isLoading: acadLoading,
+    isError: acadError,
+    error: acadErrorObj,
+    refetch: refetchAcad,
+  } = useQuery({
     queryKey: ['academic-analytics'],
     queryFn: () => fetchApi('/api/academic/analytics'),
   });
 
   const admMetrics = admData?.metrics || {};
   const acadMetrics = acadData?.metrics || {};
-  const isLiveDb = admData?.storage?.mode === 'postgresql-prisma' || acadData?.storage?.mode === 'postgresql-prisma';
-
-  const scoreColors: Record<string, string> = {
-    hot: '#f43f5e',
-    warm: '#f59e0b',
-    cold: '#38bdf8',
-  };
-
-  const scorePieData = admMetrics.scoreDistribution
-    ? [
-        { name: 'Hot Leads (>=70)', value: admMetrics.scoreDistribution.hot, color: scoreColors.hot },
-        { name: 'Warm Leads (40-69)', value: admMetrics.scoreDistribution.warm, color: scoreColors.warm },
-        { name: 'Cold Leads (<40)', value: admMetrics.scoreDistribution.cold, color: scoreColors.cold },
-      ]
-    : [];
+  const demoMode = isDemoModeActive() || Boolean(admData?.isDemoData || acadData?.isDemoData);
+  const isLiveDb = !demoMode && (admData?.storage?.mode === 'postgresql-prisma' || acadData?.storage?.mode === 'postgresql-prisma');
 
   return (
     <div className="space-y-6">
@@ -64,8 +57,16 @@ export const OverviewDashboard: React.FC = () => {
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-mono">
                 ENTERPRISE SYSTEM
               </span>
-              <Badge variant={isLiveDb ? 'success' : 'simulated'}>
-                {isLiveDb ? 'LIVE DATABASE CONNECTED' : 'OFFLINE DEMO MODE'}
+              <Badge variant={demoMode ? 'simulated' : admError || acadError ? 'danger' : isLiveDb ? 'success' : 'info'}>
+                {demoMode
+                  ? 'READ-ONLY DEMO MODE'
+                  : admError || acadError
+                  ? 'API CONNECTION ISSUE'
+                  : isLiveDb
+                  ? 'LIVE POSTGRESQL CONNECTED'
+                  : admLoading || acadLoading
+                  ? 'SYNCING METRICS...'
+                  : 'API CONNECTED'}
               </Badge>
             </div>
             <h2 className="text-2xl font-bold text-white mt-2">Executive AI Automation Command Center</h2>
@@ -105,11 +106,11 @@ export const OverviewDashboard: React.FC = () => {
             </div>
           </div>
           <div className="text-2xl font-extrabold text-white mt-3">
-            {admLoading ? '...' : admMetrics.totalEnquiries ?? 0}
+            {admLoading ? '...' : admError ? '—' : admMetrics.totalEnquiries ?? 0}
           </div>
           <div className="text-[11px] text-slate-400 mt-1 flex items-center space-x-1">
             <span className="text-emerald-400 font-medium">New uncontacted:</span>
-            <span>{admMetrics.newUncontacted ?? 0}</span>
+            <span>{admError ? '—' : admMetrics.newUncontacted ?? 0}</span>
           </div>
         </div>
 
@@ -122,7 +123,7 @@ export const OverviewDashboard: React.FC = () => {
             </div>
           </div>
           <div className="text-2xl font-extrabold text-emerald-400 mt-3">
-            {admLoading ? '...' : `${admMetrics.conversionRate ?? 0}%`}
+            {admLoading ? '...' : admError ? '—' : `${admMetrics.conversionRate ?? 0}%`}
           </div>
           <div className="text-[10px] text-slate-400 mt-1 font-mono">
             Formula: {admMetrics.conversionFormula || 'Enrolled / Total'}
@@ -138,7 +139,7 @@ export const OverviewDashboard: React.FC = () => {
             </div>
           </div>
           <div className="text-2xl font-extrabold text-indigo-400 mt-3">
-            {acadLoading ? '...' : `${acadMetrics.overallAttendancePercent ?? 0}%`}
+            {acadLoading ? '...' : acadError ? '—' : `${acadMetrics.overallAttendancePercent ?? 0}%`}
           </div>
           <div className="text-[10px] text-slate-400 mt-1 font-mono">
             (present+excused)/(held-excused)*100
@@ -154,11 +155,11 @@ export const OverviewDashboard: React.FC = () => {
             </div>
           </div>
           <div className="text-2xl font-extrabold text-rose-400 mt-3">
-            {acadLoading ? '...' : acadMetrics.activeFlagsCount ?? 0}
+            {acadLoading ? '...' : acadError ? '—' : acadMetrics.activeFlagsCount ?? 0}
           </div>
           <div className="text-[11px] text-slate-400 mt-1 flex items-center space-x-1">
             <span className="text-amber-400 font-medium">Pending tasks:</span>
-            <span>{acadMetrics.openTasksCount ?? 0}</span>
+            <span>{acadError ? '—' : acadMetrics.openTasksCount ?? 0}</span>
           </div>
         </div>
       </div>
@@ -176,7 +177,18 @@ export const OverviewDashboard: React.FC = () => {
           </div>
 
           <div className="h-64">
-            {admMetrics.stageDistribution ? (
+            {admLoading ? (
+              <LoadingPanel message="Loading pipeline chart..." />
+            ) : admError ? (
+              <QueryErrorBanner
+                compact
+                title="Unable to load admissions pipeline"
+                error={admErrorObj}
+                onRetry={() => refetchAdm()}
+              />
+            ) : !admMetrics.stageDistribution || admMetrics.stageDistribution.length === 0 ? (
+              <EmptyPanel message="No pipeline stage data yet." subtext="Add leads to populate stage distribution." />
+            ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={admMetrics.stageDistribution}>
                   <XAxis dataKey="stage" stroke="#64748b" fontSize={10} tickLine={false} />
@@ -187,8 +199,6 @@ export const OverviewDashboard: React.FC = () => {
                   <Bar dataKey="count" fill="#0284c7" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
-            ) : (
-              <div className="flex items-center justify-center h-full text-xs text-slate-400">Loading chart...</div>
             )}
           </div>
         </div>
@@ -204,7 +214,18 @@ export const OverviewDashboard: React.FC = () => {
           </div>
 
           <div className="h-64">
-            {acadMetrics.classWise ? (
+            {acadLoading ? (
+              <LoadingPanel message="Loading attendance chart..." />
+            ) : acadError ? (
+              <QueryErrorBanner
+                compact
+                title="Unable to load attendance analytics"
+                error={acadErrorObj}
+                onRetry={() => refetchAcad()}
+              />
+            ) : !acadMetrics.classWise || acadMetrics.classWise.length === 0 ? (
+              <EmptyPanel message="No attendance records available." subtext="Import attendance CSV or mark daily attendance." />
+            ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={acadMetrics.classWise}>
                   <XAxis dataKey="classCode" stroke="#64748b" fontSize={10} tickLine={false} />
@@ -215,8 +236,6 @@ export const OverviewDashboard: React.FC = () => {
                   <Bar dataKey="attendancePercentage" fill="#6366f1" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
-            ) : (
-              <div className="flex items-center justify-center h-full text-xs text-slate-400">Loading chart...</div>
             )}
           </div>
         </div>
@@ -228,31 +247,44 @@ export const OverviewDashboard: React.FC = () => {
         <div className="glass-panel p-5 rounded-2xl border border-slate-800 lg:col-span-2">
           <h3 className="text-sm font-bold text-white mb-3">Admissions Counsellor Active Capacity</h3>
           <div className="space-y-3">
-            {admMetrics.counsellorWorkloads?.map((c: any) => (
-              <div key={c.id} className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/80">
-                <div className="flex items-center justify-between text-xs mb-1.5">
-                  <div className="font-semibold text-slate-200 flex items-center space-x-2">
-                    <span>{c.name}</span>
-                    {!c.isAvailable && <span className="text-[10px] text-rose-400 bg-rose-950/50 px-1.5 py-0.5 rounded">Unavailable</span>}
+            {admLoading ? (
+              <LoadingPanel message="Loading counsellor workloads..." />
+            ) : admError ? (
+              <QueryErrorBanner
+                compact
+                title="Failed to load counsellor capacity"
+                error={admErrorObj}
+                onRetry={() => refetchAdm()}
+              />
+            ) : !admMetrics.counsellorWorkloads || admMetrics.counsellorWorkloads.length === 0 ? (
+              <EmptyPanel message="No admissions counsellors found." subtext="Add or seed counsellor staff accounts." />
+            ) : (
+              admMetrics.counsellorWorkloads.map((c: any) => (
+                <div key={c.id} className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/80">
+                  <div className="flex items-center justify-between text-xs mb-1.5">
+                    <div className="font-semibold text-slate-200 flex items-center space-x-2">
+                      <span>{c.name}</span>
+                      {!c.isAvailable && <span className="text-[10px] text-rose-400 bg-rose-950/50 px-1.5 py-0.5 rounded">Unavailable</span>}
+                    </div>
+                    <div className="text-slate-400 font-mono">
+                      {c.currentWorkload} / {c.maxWorkload} leads ({c.capacityUtilizedPercent}%)
+                    </div>
                   </div>
-                  <div className="text-slate-400 font-mono">
-                    {c.currentWorkload} / {c.maxWorkload} leads ({c.capacityUtilizedPercent}%)
+                  <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        c.capacityUtilizedPercent >= 100
+                          ? 'bg-rose-500'
+                          : c.capacityUtilizedPercent >= 70
+                          ? 'bg-amber-500'
+                          : 'bg-cyan-500'
+                      }`}
+                      style={{ width: `${Math.min(100, c.capacityUtilizedPercent)}%` }}
+                    />
                   </div>
                 </div>
-                <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      c.capacityUtilizedPercent >= 100
-                        ? 'bg-rose-500'
-                        : c.capacityUtilizedPercent >= 70
-                        ? 'bg-amber-500'
-                        : 'bg-cyan-500'
-                    }`}
-                    style={{ width: `${Math.min(100, c.capacityUtilizedPercent)}%` }}
-                  />
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 

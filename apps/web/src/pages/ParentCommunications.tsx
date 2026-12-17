@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchApi } from '../lib/api.js';
 import { Badge } from '../components/common/Badge.js';
+import { QueryErrorBanner, LoadingPanel, EmptyPanel } from '../components/common/QueryState.js';
 import {
   MessageSquare,
   CheckCircle2,
@@ -18,7 +19,9 @@ export const ParentCommunications: React.FC = () => {
   const [selectedMessage, setSelectedMessage] = useState<any>(null);
   const [editedDraft, setEditedDraft] = useState('');
 
-  const { data, isLoading } = useQuery({
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['parent-messages'],
     queryFn: () => fetchApi('/api/messages'),
   });
@@ -30,9 +33,13 @@ export const ParentCommunications: React.FC = () => {
         body: JSON.stringify({ approved, editedContent }),
       }),
     onSuccess: () => {
+      setActionError(null);
       setSelectedMessage(null);
       queryClient.invalidateQueries({ queryKey: ['parent-messages'] });
       queryClient.invalidateQueries({ queryKey: ['academic-analytics'] });
+    },
+    onError: (err: any) => {
+      setActionError(err.message || 'Approval update failed');
     },
   });
 
@@ -58,13 +65,30 @@ export const ParentCommunications: React.FC = () => {
         </div>
       </div>
 
+      {actionError && (
+        <QueryErrorBanner
+          title="Communication approval failed"
+          error={actionError}
+          onRetry={() => setActionError(null)}
+        />
+      )}
+
       {/* Message Cards List */}
       <div className="space-y-3">
         {isLoading ? (
-          <div className="py-12 text-center text-slate-400 text-xs">Loading communication drafts...</div>
+          <LoadingPanel message="Loading communication drafts..." />
+        ) : isError ? (
+          <QueryErrorBanner
+            title="Unable to load parent communication queue"
+            error={error}
+            onRetry={() => refetch()}
+          />
         ) : messages.length === 0 ? (
-          <div className="glass-panel py-12 text-center text-slate-400 text-xs rounded-2xl border border-slate-800">
-            No pending parent communications in queue.
+          <div className="glass-panel rounded-2xl border border-slate-800">
+            <EmptyPanel
+              message="No parent communications in queue."
+              subtext="Approved or queued outreach drafts appear here with consent and quiet-hours checks."
+            />
           </div>
         ) : (
           messages.map((msg: any) => (

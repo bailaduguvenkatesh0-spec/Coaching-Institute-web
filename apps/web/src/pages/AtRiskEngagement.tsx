@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchApi } from '../lib/api.js';
 import { Badge } from '../components/common/Badge.js';
+import { QueryErrorBanner, LoadingPanel, EmptyPanel } from '../components/common/QueryState.js';
 import {
   AlertTriangle,
   CheckCircle,
@@ -19,7 +20,9 @@ export const AtRiskEngagement: React.FC = () => {
   const [actionType, setActionType] = useState<'resolve' | 'dismiss' | null>(null);
   const [notes, setNotes] = useState('');
 
-  const { data, isLoading } = useQuery({
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['engagement-flags', statusFilter],
     queryFn: () => fetchApi(`/api/engagement/flags?status=${statusFilter}`),
   });
@@ -31,11 +34,15 @@ export const AtRiskEngagement: React.FC = () => {
         body: JSON.stringify({ resolutionNotes: notes }),
       }),
     onSuccess: () => {
+      setActionError(null);
       setSelectedFlag(null);
       setActionType(null);
       setNotes('');
       queryClient.invalidateQueries({ queryKey: ['engagement-flags'] });
       queryClient.invalidateQueries({ queryKey: ['academic-analytics'] });
+    },
+    onError: (err: any) => {
+      setActionError(err.message || 'Failed to resolve engagement flag');
     },
   });
 
@@ -46,11 +53,15 @@ export const AtRiskEngagement: React.FC = () => {
         body: JSON.stringify({ dismissalReason: reason }),
       }),
     onSuccess: () => {
+      setActionError(null);
       setSelectedFlag(null);
       setActionType(null);
       setNotes('');
       queryClient.invalidateQueries({ queryKey: ['engagement-flags'] });
       queryClient.invalidateQueries({ queryKey: ['academic-analytics'] });
+    },
+    onError: (err: any) => {
+      setActionError(err.message || 'Failed to dismiss engagement flag');
     },
   });
 
@@ -86,13 +97,30 @@ export const AtRiskEngagement: React.FC = () => {
         </div>
       </div>
 
+      {actionError && (
+        <QueryErrorBanner
+          title="Flag action failed"
+          error={actionError}
+          onRetry={() => setActionError(null)}
+        />
+      )}
+
       {/* Flags List */}
       <div className="space-y-3">
         {isLoading ? (
-          <div className="py-12 text-center text-slate-400 text-xs">Loading engagement flags...</div>
+          <LoadingPanel message="Loading engagement flags..." />
+        ) : isError ? (
+          <QueryErrorBanner
+            title="Unable to load at-risk engagement flags"
+            error={error}
+            onRetry={() => refetch()}
+          />
         ) : flags.length === 0 ? (
-          <div className="glass-panel py-12 text-center text-slate-400 text-xs rounded-2xl border border-slate-800">
-            No {statusFilter.toLowerCase()} flags found.
+          <div className="glass-panel rounded-2xl border border-slate-800">
+            <EmptyPanel
+              message={`No ${statusFilter.toLowerCase()} flags found.`}
+              subtext="Students remain clear unless attendance drops below configured rules."
+            />
           </div>
         ) : (
           flags.map((flag: any) => (

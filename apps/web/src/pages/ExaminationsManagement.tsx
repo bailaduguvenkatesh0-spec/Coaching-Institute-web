@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchApi } from '../lib/api.js';
+import { QueryErrorBanner } from '../components/common/QueryState.js';
 import {
   Award,
   Calendar,
@@ -34,7 +35,7 @@ export const ExaminationsManagement: React.FC = () => {
     passingMarks: '40',
   });
 
-  const { data: examsData, isLoading, refetch } = useQuery({
+  const { data: examsData, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['exams'],
     queryFn: () => fetchApi('/api/exams'),
   });
@@ -166,10 +167,20 @@ export const ExaminationsManagement: React.FC = () => {
           </div>
           <div>
             <p className="text-[11px] font-medium text-slate-400">Average Institute Pass Rate</p>
-            <p className="text-xl font-bold text-white mt-0.5">92.4%</p>
+            <p className="text-xl font-bold text-white mt-0.5">
+              {isLoading
+                ? '...'
+                : isError || examsData?.averagePassRate === null || examsData?.averagePassRate === undefined
+                ? '—'
+                : `${examsData.averagePassRate}%`}
+            </p>
           </div>
         </div>
       </div>
+
+      {isError && (
+        <QueryErrorBanner title="Unable to load examinations" error={error} onRetry={() => refetch()} />
+      )}
 
       {/* Filter / Search Bar */}
       <div className="glass-panel p-4 rounded-xl border border-slate-800 flex flex-wrap items-center gap-3">

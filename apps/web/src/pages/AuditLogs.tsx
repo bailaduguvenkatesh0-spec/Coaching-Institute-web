@@ -2,12 +2,13 @@ import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchApi } from '../lib/api.js';
 import { Badge } from '../components/common/Badge.js';
+import { QueryErrorBanner } from '../components/common/QueryState.js';
 import { History, Shield, Filter, Search } from 'lucide-react';
 
 export const AuditLogs: React.FC = () => {
   const [entityFilter, setEntityFilter] = useState('');
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['audit-logs', entityFilter],
     queryFn: () => {
       const params = new URLSearchParams();
@@ -47,6 +48,10 @@ export const AuditLogs: React.FC = () => {
           <option value="SystemSetting">System Settings</option>
         </select>
       </div>
+
+      {isError && (
+        <QueryErrorBanner title="Unable to load audit logs" error={error} onRetry={() => refetch()} />
+      )}
 
       {/* Logs Table */}
       <div className="glass-panel rounded-2xl border border-slate-800 overflow-hidden">

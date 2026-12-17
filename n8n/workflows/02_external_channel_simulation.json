@@ -40,7 +40,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://api:4000/api/leads",
+        "url": "http://api:4000/api/webhooks/n8n/lead",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -50,7 +50,7 @@
             },
             {
               "name": "x-n8n-secret",
-              "value": "={{ $env.N8N_SHARED_WEBHOOK_SECRET || \"teamb-n8n-shared-secret-demo\" }}"
+              "value": "={{ $env.N8N_SHARED_WEBHOOK_SECRET }}"
             },
             {
               "name": "x-idempotency-key",
@@ -91,7 +91,7 @@
             },
             {
               "name": "x-n8n-secret",
-              "value": "={{ $env.N8N_SHARED_WEBHOOK_SECRET || \"teamb-n8n-shared-secret-demo\" }}"
+              "value": "={{ $env.N8N_SHARED_WEBHOOK_SECRET }}"
             }
           ]
         },
@@ -121,7 +121,7 @@
             },
             {
               "name": "x-n8n-secret",
-              "value": "={{ $env.N8N_SHARED_WEBHOOK_SECRET || \"teamb-n8n-shared-secret-demo\" }}"
+              "value": "={{ $env.N8N_SHARED_WEBHOOK_SECRET }}"
             }
           ]
         },

@@ -1,11 +1,21 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { fetchApi } from '../lib/api.js';
+import { fetchApi, isDemoModeActive, enableDemoMode, disableDemoMode } from '../lib/api.js';
 
 export interface User {
   id: string;
   email: string;
   name: string;
-  role: 'ADMIN' | 'ADMISSIONS_COUNSELLOR' | 'ACADEMIC_COORDINATOR' | 'TEACHER';
+  role:
+    | 'ADMIN'
+    | 'MANAGER'
+    | 'COUNSELLOR'
+    | 'ADMISSIONS_COUNSELLOR'
+    | 'ACADEMIC_COORDINATOR'
+    | 'FACULTY'
+    | 'TEACHER'
+    | 'ACCOUNTANT'
+    | 'STUDENT'
+    | 'PARENT';
 }
 
 interface AuthContextType {
@@ -14,6 +24,7 @@ interface AuthContextType {
   login: (email: string, password?: string) => Promise<void>;
   logout: () => Promise<void>;
   quickLoginAs: (role: 'ADMIN' | 'COUNSELLOR' | 'COORDINATOR' | 'TEACHER') => Promise<void>;
+  enterDemoMode: (email?: string) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -23,71 +34,67 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    // Check session on mount
+    // Verify active session with backend; never trust stale localStorage on 401/403
     fetchApi<{ success: boolean; user: User }>('/api/auth/me')
       .then((res) => {
         if (res.user) setUser(res.user);
       })
-      .catch(() => {
-        // Fallback default demo user if unauthenticated
-        const saved = localStorage.getItem('teamb_user');
-        if (saved) {
-          try {
-            setUser(JSON.parse(saved));
-          } catch {}
+      .catch((err: any) => {
+        if (err?.status === 401 || err?.status === 403) {
+          localStorage.removeItem('teamb_token');
+          localStorage.removeItem('teamb_user');
+          setUser(null);
+          return;
+        }
+        if (isDemoModeActive()) {
+          const saved = localStorage.getItem('teamb_user');
+          if (saved) {
+            try {
+              setUser(JSON.parse(saved));
+            } catch {}
+          }
         }
       })
       .finally(() => setIsLoading(false));
   }, []);
 
+  const enterDemoMode = (email = 'admin@teamb.edu') => {
+    const demoAccounts: Record<string, { role: User['role']; name: string }> = {
+      'admin@teamb.edu': { role: 'ADMIN', name: 'Dr. Vikram Sharma (Director)' },
+      'counsellor.priya@teamb.edu': { role: 'ADMISSIONS_COUNSELLOR', name: 'Priya Sen (Lead Counsellor)' },
+      'counsellor.arjun@teamb.edu': { role: 'ADMISSIONS_COUNSELLOR', name: 'Arjun Mehta (Counsellor)' },
+      'counsellor.neha@teamb.edu': { role: 'ADMISSIONS_COUNSELLOR', name: 'Neha Gupta (Counsellor)' },
+      'coordinator.rahul@teamb.edu': { role: 'ACADEMIC_COORDINATOR', name: 'Rahul Nair (Academic Head)' },
+      'teacher.anita@teamb.edu': { role: 'TEACHER', name: 'Anita Desai (Senior Physics Faculty)' },
+    };
+    const normalized = email.toLowerCase().trim();
+    const demoUser = demoAccounts[normalized] || demoAccounts['admin@teamb.edu'];
+    const fallbackUser: User = {
+      id: `demo-${demoUser.role.toLowerCase()}`,
+      email: normalized,
+      name: demoUser.name,
+      role: demoUser.role,
+    };
+    enableDemoMode();
+    setUser(fallbackUser);
+    localStorage.setItem('teamb_user', JSON.stringify(fallbackUser));
+    localStorage.setItem('teamb_token', 'demo-offline-token');
+  };
+
   const login = async (email: string, password = 'Password123!') => {
     setIsLoading(true);
     try {
+      // Logging in against live backend disables offline read-only demo mode
       const res = await fetchApi<{ success: boolean; user: User; token: string }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
+      if (!isDemoModeActive() && res.token !== 'demo-offline-token') {
+        disableDemoMode();
+      }
       setUser(res.user);
       if (res.token) localStorage.setItem('teamb_token', res.token);
       localStorage.setItem('teamb_user', JSON.stringify(res.user));
-    } catch (err: any) {
-      // ── Offline / Render-sleeping fallback ──────────────────────────────────
-      const isNetworkDown =
-        !err?.status ||
-        err.message?.includes('fetch') ||
-        err.message?.includes('Failed') ||
-        err.message?.includes('NetworkError') ||
-        err.message?.includes('Unable to reach') ||
-        err.message?.includes('ERR_') ||
-        err.message?.includes('ECONNREFUSED');
-
-      if (isNetworkDown) {
-        const demoAccounts: Record<string, { role: User['role']; name: string }> = {
-          'admin@teamb.edu': { role: 'ADMIN', name: 'Dr. Vikram Sharma (Director)' },
-          'counsellor.priya@teamb.edu': { role: 'ADMISSIONS_COUNSELLOR', name: 'Priya Sen (Lead Counsellor)' },
-          'counsellor.arjun@teamb.edu': { role: 'ADMISSIONS_COUNSELLOR', name: 'Arjun Mehta (Counsellor)' },
-          'counsellor.neha@teamb.edu': { role: 'ADMISSIONS_COUNSELLOR', name: 'Neha Gupta (Counsellor)' },
-          'coordinator.rahul@teamb.edu': { role: 'ACADEMIC_COORDINATOR', name: 'Rahul Nair (Academic Head)' },
-          'teacher.anita@teamb.edu': { role: 'TEACHER', name: 'Anita Desai (Senior Physics Faculty)' },
-        };
-        const normalized = email.toLowerCase().trim();
-        const demoUser = demoAccounts[normalized];
-        if (demoUser) {
-          const fallbackUser: User = {
-            id: `demo-${demoUser.role.toLowerCase()}`,
-            email: normalized,
-            name: demoUser.name,
-            role: demoUser.role,
-          };
-          setUser(fallbackUser);
-          localStorage.setItem('teamb_user', JSON.stringify(fallbackUser));
-          localStorage.setItem('teamb_token', 'demo-offline-token');
-          setIsLoading(false);
-          return;
-        }
-      }
-      // Re-throw if not network down OR credentials not recognised in demo list
-      throw err;
     } finally {
       setIsLoading(false);
     }
@@ -114,7 +121,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, login, logout, quickLoginAs }}>
+    <AuthContext.Provider value={{ user, isLoading, login, logout, quickLoginAs, enterDemoMode }}>
       {children}
     </AuthContext.Provider>
   );

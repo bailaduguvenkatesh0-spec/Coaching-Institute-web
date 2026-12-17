@@ -1,43 +1,64 @@
 import { Router, Request, Response } from 'express';
+import { z } from 'zod';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { getPrisma } from '../prisma.js';
 import { logger } from '../logger.js';
+import { recordAuditLog } from '../utils/audit.js';
 
 const router = Router();
+const EXAM_WRITE_ROLES = ['ADMIN', 'FACULTY', 'TEACHER', 'MANAGER', 'ACADEMIC_COORDINATOR'];
 
-function calculateGrade(percentage: number): { grade: string; status: string } {
-  if (percentage >= 90) return { grade: 'A+', status: 'PASSED' };
-  if (percentage >= 80) return { grade: 'A', status: 'PASSED' };
-  if (percentage >= 70) return { grade: 'B', status: 'PASSED' };
-  if (percentage >= 60) return { grade: 'C', status: 'PASSED' };
-  if (percentage >= 40) return { grade: 'D', status: 'PASSED' };
-  return { grade: 'F', status: 'FAILED' };
+function calculateGrade(percentage: number, passingPercentage: number): { grade: string; status: string } {
+  const status = percentage >= passingPercentage ? 'PASSED' : 'FAILED';
+  if (percentage >= 90) return { grade: 'A+', status };
+  if (percentage >= 80) return { grade: 'A', status };
+  if (percentage >= 70) return { grade: 'B', status };
+  if (percentage >= 60) return { grade: 'C', status };
+  if (percentage >= 40) return { grade: 'D', status };
+  return { grade: 'F', status };
 }
 
-// GET /api/exams - List all examinations
+const createExamSchema = z.object({
+  title: z.string().trim().min(2, 'Exam title is required'),
+  courseId: z.string().optional().nullable(),
+  classId: z.string().optional().nullable(),
+  examDate: z.string().min(1, 'Exam date is required'),
+  totalMarks: z.coerce.number().positive('Total marks must be greater than 0').default(100),
+  passingMarks: z.coerce.number().min(0, 'Passing marks cannot be negative').default(40),
+});
+
+// GET /api/exams - List all examinations with real pass analytics
 router.get('/exams', authenticate, async (req: Request, res: Response) => {
   const { status, courseId } = req.query;
   const prisma = getPrisma();
 
-  if (prisma) {
-    try {
+  try {
+    if (prisma) {
       const where: any = {};
       if (status) where.status = String(status);
       if (courseId) where.courseId = String(courseId);
 
-      const exams = await prisma.examination.findMany({
-        where,
-        include: {
-          course: { select: { id: true, title: true, courseCode: true } },
-          class: { select: { id: true, name: true, classCode: true } },
-          _count: { select: { results: true } },
-        },
-        orderBy: { examDate: 'desc' },
-      });
+      const [exams, allResults] = await Promise.all([
+        prisma.examination.findMany({
+          where,
+          include: {
+            course: { select: { id: true, title: true, courseCode: true } },
+            class: { select: { id: true, name: true, classCode: true } },
+            _count: { select: { results: true } },
+          },
+          orderBy: { examDate: 'desc' },
+        }),
+        prisma.examResult.findMany({ select: { status: true } }),
+      ]);
+
+      const totalResults = allResults.length;
+      const passedResults = allResults.filter((r) => r.status === 'PASSED').length;
+      const averagePassRate = totalResults > 0 ? Math.round((passedResults / totalResults) * 1000) / 10 : null;
 
       return res.json({
         success: true,
         count: exams.length,
+        averagePassRate,
         exams: exams.map((e) => ({
           id: e.id,
           title: e.title,
@@ -55,94 +76,113 @@ router.get('/exams', authenticate, async (req: Request, res: Response) => {
           createdAt: e.createdAt,
         })),
       });
-    } catch (err: any) {
-      logger.warn({ err: err.message }, 'Failed to fetch exams from DB');
     }
+
+    return res.json({ success: true, count: 0, averagePassRate: null, exams: [] });
+  } catch (err: any) {
+    logger.error({ err: err.message }, 'Failed to fetch exams from DB');
+    return res.status(500).json({ success: false, error: 'Failed to fetch examinations' });
   }
-
-  // Memory fallback
-  const mockExams = [
-    {
-      id: 'exam-midterm-01',
-      title: 'Java Full Stack Mid-Term Evaluation',
-      courseId: 'course-java-fs',
-      courseTitle: 'Java Full Stack',
-      courseCode: 'JAVA-FS-2026',
-      classId: 'class-01',
-      className: 'Morning Achievers Batch A',
-      classCode: 'BATCH-JA-01',
-      examDate: new Date(Date.now() - 7 * 86400000).toISOString(),
-      totalMarks: 100,
-      passingMarks: 40,
-      status: 'PUBLISHED',
-      resultsCount: 28,
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: 'exam-mock-neet-01',
-      title: 'Python Full Stack Assessment 1',
-      courseId: 'course-py-fs',
-      courseTitle: 'Python Full Stack',
-      courseCode: 'PY-FS-2026',
-      classId: 'class-02',
-      className: 'Python Alpha Batch',
-      classCode: 'BATCH-PY-01',
-      examDate: new Date(Date.now() + 3 * 86400000).toISOString(),
-      totalMarks: 100,
-      passingMarks: 40,
-      status: 'SCHEDULED',
-      resultsCount: 0,
-      createdAt: new Date().toISOString(),
-    },
-  ];
-
-  return res.json({ success: true, count: mockExams.length, exams: mockExams });
 });
 
 // POST /api/exams - Create examination
-router.post('/exams', authenticate, requireRole('ADMIN', 'FACULTY', 'MANAGER'), async (req: Request, res: Response) => {
-  const { title, courseId, classId, examDate, totalMarks = 100, passingMarks = 40 } = req.body;
+router.post('/exams', authenticate, requireRole(...EXAM_WRITE_ROLES), async (req: Request, res: Response) => {
+  const parsed = createExamSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, error: 'Invalid exam specification', details: parsed.error.issues });
+  }
 
-  if (!title || !examDate) {
-    return res.status(400).json({ success: false, error: 'title and examDate are required' });
+  const { title, courseId, classId, examDate, totalMarks, passingMarks } = parsed.data;
+  if (passingMarks > totalMarks) {
+    return res.status(400).json({ success: false, error: 'Passing marks cannot exceed total marks' });
   }
 
   const prisma = getPrisma();
-  if (prisma) {
-    try {
-      const exam = await prisma.examination.create({
-        data: {
-          id: `exam-${Date.now()}`,
-          title: title.trim(),
-          courseId: courseId || null,
-          classId: classId || null,
-          examDate: new Date(examDate),
-          totalMarks: Number(totalMarks) || 100,
-          passingMarks: Number(passingMarks) || 40,
-          status: 'SCHEDULED',
-        },
-      });
-
-      return res.status(201).json({ success: true, exam });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+  try {
+    if (!prisma) {
+      return res.status(503).json({ success: false, error: 'Database connection required to schedule examinations.' });
     }
+
+    const exam = await prisma.examination.create({
+      data: {
+        id: `exam-${Date.now()}`,
+        title,
+        courseId: courseId || null,
+        classId: classId || null,
+        examDate: new Date(examDate),
+        totalMarks,
+        passingMarks,
+        status: 'SCHEDULED',
+      },
+    });
+
+    await recordAuditLog({
+      userId: req.user?.id,
+      userEmail: req.user?.email,
+      action: 'EXAM_SCHEDULED',
+      entityType: 'Examination',
+      entityId: exam.id,
+      details: { title, totalMarks, passingMarks },
+      ipAddress: req.ip,
+    });
+
+    return res.status(201).json({ success: true, exam });
+  } catch (err: any) {
+    logger.error({ err: err.message }, 'Failed to schedule exam');
+    return res.status(500).json({ success: false, error: 'Failed to create examination record' });
   }
+});
 
-  const mockExam = {
-    id: `exam-${Date.now()}`,
-    title: title.trim(),
-    courseId: courseId || null,
-    classId: classId || null,
-    examDate: new Date(examDate).toISOString(),
-    totalMarks: Number(totalMarks) || 100,
-    passingMarks: Number(passingMarks) || 40,
-    status: 'SCHEDULED',
-    resultsCount: 0,
-    createdAt: new Date().toISOString(),
-  };
+// GET /api/exams/student/:studentId - Get all exam results for a student
+router.get('/exams/student/:studentId', authenticate, async (req: Request, res: Response) => {
+  const { studentId } = req.params;
+  const prisma = getPrisma();
 
-  return res.status(201).json({ success: true, exam: mockExam });
+  try {
+    if (!prisma) {
+      return res.json({ success: true, count: 0, results: [] });
+    }
+
+    const whereClause: any = {
+      OR: [{ studentId }, { student: { studentIdNumber: studentId } }],
+    };
+
+    if (req.user?.role === 'STUDENT' || req.user?.role === 'PARENT') {
+      whereClause.examination = { status: 'PUBLISHED' };
+    }
+
+    const results = await prisma.examResult.findMany({
+      where: whereClause,
+      include: {
+        examination: {
+          include: {
+            course: { select: { title: true, courseCode: true } },
+          },
+        },
+      },
+      orderBy: { examination: { examDate: 'desc' } },
+    });
+
+    return res.json({
+      success: true,
+      count: results.length,
+      results: results.map((r) => ({
+        id: r.id,
+        examTitle: r.examination.title,
+        courseTitle: r.examination.course?.title || 'General',
+        examDate: r.examination.examDate,
+        totalMarks: r.examination.totalMarks,
+        marksObtained: r.marksObtained,
+        percentage: r.percentage,
+        grade: r.grade,
+        status: r.status,
+        remarks: r.remarks,
+      })),
+    });
+  } catch (err: any) {
+    logger.error({ err: err.message }, 'Failed to fetch student results');
+    return res.status(500).json({ success: false, error: 'Failed to load student exam results' });
+  }
 });
 
 // GET /api/exams/:id - Get exam details with all student results
@@ -150,95 +190,99 @@ router.get('/exams/:id', authenticate, async (req: Request, res: Response) => {
   const { id } = req.params;
   const prisma = getPrisma();
 
-  if (prisma) {
-    try {
-      const exam = await prisma.examination.findUnique({
-        where: { id },
-        include: {
-          course: true,
-          class: true,
-          results: {
-            include: {
-              student: {
-                select: { id: true, studentIdNumber: true, name: true, email: true },
-              },
-            },
-            orderBy: { marksObtained: 'desc' },
-          },
-        },
-      });
-
-      if (!exam) {
-        return res.status(404).json({ success: false, error: 'Examination not found' });
-      }
-
-      const totalAppeared = exam.results.length;
-      const passedCount = exam.results.filter((r) => r.status === 'PASSED').length;
-      const passRate = totalAppeared > 0 ? Math.round((passedCount / totalAppeared) * 100) : 0;
-      const avgMarks =
-        totalAppeared > 0
-          ? Math.round(
-              (exam.results.reduce((acc, r) => acc + r.marksObtained, 0) / totalAppeared) * 10
-            ) / 10
-          : 0;
-
-      return res.json({
-        success: true,
-        exam: {
-          ...exam,
-          analytics: {
-            totalAppeared,
-            passedCount,
-            failedCount: totalAppeared - passedCount,
-            passRate,
-            avgMarks,
-          },
-        },
-      });
-    } catch (err: any) {
-      logger.warn({ err: err.message }, 'Failed to fetch exam detail from DB');
+  try {
+    if (!prisma) {
+      return res.status(404).json({ success: false, error: 'Examination not found' });
     }
-  }
 
-  // Memory fallback
-  return res.json({
-    success: true,
-    exam: {
-      id,
-      title: 'Demo Examination',
-      examDate: new Date().toISOString(),
-      totalMarks: 100,
-      passingMarks: 40,
-      status: 'PUBLISHED',
-      results: [],
-      analytics: { totalAppeared: 0, passedCount: 0, failedCount: 0, passRate: 0, avgMarks: 0 },
-    },
-  });
+    const exam = await prisma.examination.findUnique({
+      where: { id },
+      include: {
+        course: true,
+        class: true,
+        results: {
+          include: {
+            student: {
+              select: { id: true, studentIdNumber: true, name: true, email: true },
+            },
+          },
+          orderBy: { marksObtained: 'desc' },
+        },
+      },
+    });
+
+    if (!exam) {
+      return res.status(404).json({ success: false, error: 'Examination not found' });
+    }
+
+    const totalAppeared = exam.results.length;
+    const passedCount = exam.results.filter((r) => r.status === 'PASSED').length;
+    const passRate = totalAppeared > 0 ? Math.round((passedCount / totalAppeared) * 100) : 0;
+    const avgMarks =
+      totalAppeared > 0
+        ? Math.round((exam.results.reduce((acc, r) => acc + r.marksObtained, 0) / totalAppeared) * 10) / 10
+        : 0;
+
+    return res.json({
+      success: true,
+      exam: {
+        ...exam,
+        analytics: {
+          totalAppeared,
+          passedCount,
+          failedCount: totalAppeared - passedCount,
+          passRate,
+          avgMarks,
+        },
+      },
+    });
+  } catch (err: any) {
+    logger.error({ err: err.message }, 'Failed to fetch exam detail');
+    return res.status(500).json({ success: false, error: 'Failed to fetch examination details' });
+  }
 });
 
 // POST /api/exams/:id/marks - Bulk enter or update student marks
-router.post('/exams/:id/marks', authenticate, requireRole('ADMIN', 'FACULTY', 'MANAGER'), async (req: Request, res: Response) => {
+router.post('/exams/:id/marks', authenticate, requireRole(...EXAM_WRITE_ROLES), async (req: Request, res: Response) => {
   const { id: examId } = req.params;
-  const { marks } = req.body; // Array of { studentId, marksObtained, remarks? }
+  const { marks } = req.body;
 
   if (!Array.isArray(marks) || marks.length === 0) {
     return res.status(400).json({ success: false, error: 'marks array is required' });
   }
 
   const prisma = getPrisma();
-  if (prisma) {
-    try {
-      const exam = await prisma.examination.findUnique({ where: { id: examId } });
-      if (!exam) {
-        return res.status(404).json({ success: false, error: 'Examination not found' });
+  try {
+    if (!prisma) {
+      return res.status(503).json({ success: false, error: 'Database connection required to record marks' });
+    }
+
+    const exam = await prisma.examination.findUnique({ where: { id: examId } });
+    if (!exam) {
+      return res.status(404).json({ success: false, error: 'Examination not found' });
+    }
+
+    // Validate all mark entries within [0, exam.totalMarks]
+    for (const m of marks) {
+      const score = Number(m.marksObtained);
+      if (!m.studentId || isNaN(score) || score < 0 || score > exam.totalMarks) {
+        return res.status(400).json({
+          success: false,
+          error: `Invalid mark value '${m.marksObtained}' for student '${m.studentId}'. Must be between 0 and ${exam.totalMarks}.`,
+        });
       }
+    }
 
-      const operations = marks.map((m: any) => {
-        const marksObtained = Number(m.marksObtained) || 0;
+    const passingPercentage = (exam.passingMarks / exam.totalMarks) * 100;
+
+    await prisma.$transaction(async (tx) => {
+      for (const m of marks) {
+        const marksObtained = Number(m.marksObtained);
         const percentage = Math.round((marksObtained / exam.totalMarks) * 1000) / 10;
-        const { grade, status } = calculateGrade(percentage);
+        const { grade } = calculateGrade(percentage, passingPercentage);
+        const status = marksObtained >= exam.passingMarks ? 'PASSED' : 'FAILED';
 
-        return prisma.examResult.upsert({
+        await tx.examResult.upsert({
           where: { examId_studentId: { examId, studentId: m.studentId } },
           create: {
             id: `res-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -247,98 +291,84 @@ router.post('/exams/:id/marks', authenticate, requireRole('ADMIN', 'FACULTY', 'M
             marksObtained,
             percentage,
             grade,
-            status: marksObtained >= exam.passingMarks ? 'PASSED' : 'FAILED',
+            status,
             remarks: m.remarks || null,
           },
           update: {
             marksObtained,
             percentage,
             grade,
-            status: marksObtained >= exam.passingMarks ? 'PASSED' : 'FAILED',
+            status,
             remarks: m.remarks || null,
           },
         });
-      });
-
-      await prisma.$transaction(operations);
-
-      // Auto update exam status to COMPLETED if it was SCHEDULED
-      if (exam.status === 'SCHEDULED') {
-        await prisma.examination.update({ where: { id: examId }, data: { status: 'COMPLETED' } });
       }
 
-      return res.json({ success: true, message: `Successfully recorded ${marks.length} marks` });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
-    }
-  }
+      if (exam.status === 'SCHEDULED') {
+        await tx.examination.update({ where: { id: examId }, data: { status: 'COMPLETED' } });
+      }
+    });
 
-  return res.json({ success: true, message: `Recorded ${marks.length} marks in memory` });
+    await recordAuditLog({
+      userId: req.user?.id,
+      userEmail: req.user?.email,
+      action: 'EXAM_MARKS_RECORDED',
+      entityType: 'Examination',
+      entityId: examId,
+      details: { count: marks.length },
+      ipAddress: req.ip,
+    });
+
+    return res.json({ success: true, message: `Successfully recorded ${marks.length} marks` });
+  } catch (err: any) {
+    logger.error({ err: err.message }, 'Failed to record exam marks');
+    return res.status(500).json({ success: false, error: 'Failed to save marks to database' });
+  }
 });
 
-// POST /api/exams/:id/publish - Publish examination results
-router.post('/exams/:id/publish', authenticate, requireRole('ADMIN', 'FACULTY', 'MANAGER'), async (req: Request, res: Response) => {
+// POST /api/exams/:id/publish - Publish examination results (prevent publishing empty results)
+router.post('/exams/:id/publish', authenticate, requireRole(...EXAM_WRITE_ROLES), async (req: Request, res: Response) => {
   const { id } = req.params;
   const prisma = getPrisma();
 
-  if (prisma) {
-    try {
-      const exam = await prisma.examination.update({
-        where: { id },
-        data: { status: 'PUBLISHED' },
-      });
-      return res.json({ success: true, exam });
-    } catch (err: any) {
-      return res.status(500).json({ success: false, error: err.message });
+  try {
+    if (!prisma) {
+      return res.status(503).json({ success: false, error: 'Database connection required to publish results' });
     }
-  }
 
-  return res.json({ success: true, message: 'Exam published' });
-});
+    const exam = await prisma.examination.findUnique({
+      where: { id },
+      include: { _count: { select: { results: true } } },
+    });
+    if (!exam) return res.status(404).json({ success: false, error: 'Examination not found' });
 
-// GET /api/exams/student/:studentId - Get all exam results for a student
-router.get('/exams/student/:studentId', authenticate, async (req: Request, res: Response) => {
-  const { studentId } = req.params;
-  const prisma = getPrisma();
-
-  if (prisma) {
-    try {
-      const results = await prisma.examResult.findMany({
-        where: {
-          OR: [{ studentId }, { student: { studentIdNumber: studentId } }],
-        },
-        include: {
-          examination: {
-            include: {
-              course: { select: { title: true, courseCode: true } },
-            },
-          },
-        },
-        orderBy: { examination: { examDate: 'desc' } },
+    if (exam._count.results === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'Cannot publish examination results before student marks have been recorded.',
       });
-
-      return res.json({
-        success: true,
-        count: results.length,
-        results: results.map((r) => ({
-          id: r.id,
-          examTitle: r.examination.title,
-          courseTitle: r.examination.course?.title || 'General',
-          examDate: r.examination.examDate,
-          totalMarks: r.examination.totalMarks,
-          marksObtained: r.marksObtained,
-          percentage: r.percentage,
-          grade: r.grade,
-          status: r.status,
-          remarks: r.remarks,
-        })),
-      });
-    } catch (err: any) {
-      logger.warn({ err: err.message }, 'Failed to fetch student results from DB');
     }
-  }
 
-  return res.json({ success: true, count: 0, results: [] });
+    const updated = await prisma.examination.update({
+      where: { id },
+      data: { status: 'PUBLISHED' },
+    });
+
+    await recordAuditLog({
+      userId: req.user?.id,
+      userEmail: req.user?.email,
+      action: 'EXAM_RESULTS_PUBLISHED',
+      entityType: 'Examination',
+      entityId: id,
+      details: { resultsCount: exam._count.results },
+      ipAddress: req.ip,
+    });
+
+    return res.json({ success: true, exam: updated });
+  } catch (err: any) {
+    logger.error({ err: err.message }, 'Failed to publish exam');
+    return res.status(500).json({ success: false, error: 'Failed to publish examination results' });
+  }
 });
 
 export default router;
