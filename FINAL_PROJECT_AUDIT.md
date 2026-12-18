@@ -3,7 +3,7 @@
 **Date:** 2026-12-17  
 **Repository Branch:** `feature/enterprise-upgrade` (base HEAD `3c0f8b9`; uncommitted changes ready for owner review)  
 **Target Remote:** `https://github.com/bailaduguvenkatesh0-spec/Coaching-Institute-web.git` (not pushed; awaiting owner approval)  
-**Target Frontend Domain (Vercel):** `https://coaching-institute-web-three.vercel.app/`  
+**Target Frontend Domain (Vercel):** `https://coaching-institute-web-ri6k.vercel.app/`  
 **Target Backend Service (Render):** `https://teamb-coaching-platform.onrender.com`  
 
 ---
@@ -108,8 +108,8 @@
   - `JWT_SECRET` (random >= 32 chars)
   - `COOKIE_SECRET` (random >= 16 chars)
   - `N8N_SHARED_WEBHOOK_SECRET` (random >= 16 chars)
-  - `FRONTEND_URL` (`https://coaching-institute-web-three.vercel.app`)
-  - `CORS_ORIGINS` (`https://coaching-institute-web-three.vercel.app,https://coaching-institute-web.vercel.app`)
+  - `FRONTEND_URL` (`https://coaching-institute-web-ri6k.vercel.app`)
+  - `CORS_ORIGINS` (`https://coaching-institute-web-ri6k.vercel.app,https://coaching-institute-web-three.vercel.app`)
   - `APP_TIMEZONE` (`Asia/Kolkata`)
   - `SEED_DEMO_ACCOUNTS` (`false` in real production)
   - `ALLOW_DEV_RESET` (`false` in real production)

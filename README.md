@@ -139,7 +139,7 @@ Executes TypeScript typechecking and bundle compilation for `@team-b/shared`, `@
 
 - The Vite frontend and Express API bind to `0.0.0.0` for trusted LAN development. Run `npm run dev` and keep its terminal open. Find the current laptop Wi-Fi IPv4 address with `ipconfig`; use `http://<wifi-ip>:5173` from a device on the same non-guest Wi-Fi. DHCP can change the address.
 - Windows Firewall may require scoped inbound rules on ports 5173 and 4000. Follow [`docs/NETWORK_ACCESS.md`](docs/NETWORK_ACCESS.md). Never expose PostgreSQL port 5432 publicly.
-- Cloud architecture target: **Vercel** (frontend SPA with `VITE_API_URL` pointing to Render HTTPS backend) + **Render** (Docker Express API with `/api/health`) + **Managed PostgreSQL** (`DATABASE_URL` configured only on the backend). See [FINAL_PROJECT_AUDIT.md](FINAL_PROJECT_AUDIT.md) for full deployment checklist and environment variable names.
+- Cloud architecture target: **Vercel** (frontend SPA live at `https://coaching-institute-web-ri6k.vercel.app/` with `VITE_API_URL` pointing to your HTTPS backend) + **Render** (Docker Express API with `/api/health`) + **Managed PostgreSQL** (`DATABASE_URL` configured only on the backend). See [FINAL_PROJECT_AUDIT.md](FINAL_PROJECT_AUDIT.md) for full deployment checklist and environment variable names.
 
 ## Documentation Index
 - [`PROGRESS.md`](PROGRESS.md): 12-phase execution checklist and command history.

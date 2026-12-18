@@ -22,9 +22,9 @@ services:
       - key: N8N_SHARED_WEBHOOK_SECRET
         generateValue: true
       - key: FRONTEND_URL
-        value: https://coaching-institute-web-three.vercel.app
+        value: https://coaching-institute-web-ri6k.vercel.app
       - key: CORS_ORIGINS
-        value: https://coaching-institute-web-three.vercel.app,https://coaching-institute-web.vercel.app
+        value: https://coaching-institute-web-ri6k.vercel.app,https://coaching-institute-web-three.vercel.app
       - key: SEED_DEMO_ACCOUNTS
         value: "false"
       - key: DATABASE_URL
