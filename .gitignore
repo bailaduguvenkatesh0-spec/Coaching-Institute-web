@@ -16,3 +16,4 @@ coverage
 prisma/*.db
 prisma/*.sqlite
 prisma/dev.db
+.neon

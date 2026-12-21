@@ -35,14 +35,15 @@ async function run() {
   });
 
   try {
-    const seedMarker = await prisma.systemSetting.findUnique({
-      where: { key: 'initial_seed_completed_v1' },
-    });
-    const userCount = await prisma.user.count();
-    const staffCount = await prisma.staff.count();
-    const attendanceCount = await prisma.attendanceRecord.count();
+    const [seedMarker, feesAdminMarker, userCount, staffCount, attendanceCount] = await Promise.all([
+      prisma.systemSetting.findUnique({ where: { key: 'initial_seed_completed_v1' } }),
+      prisma.systemSetting.findUnique({ where: { key: 'fees_exams_admin_seed_v1' } }),
+      prisma.user.count(),
+      prisma.staff.count(),
+      prisma.attendanceRecord.count(),
+    ]);
     console.log(
-      `[vercel-db-setup] Current DB state -> users: ${userCount}, staff: ${staffCount}, attendance: ${attendanceCount}, seededMarker: ${Boolean(seedMarker)}`
+      `[vercel-db-setup] Current DB state -> users: ${userCount}, staff: ${staffCount}, attendance: ${attendanceCount}, seededMarker: ${Boolean(seedMarker)}, feesAdminMarker: ${Boolean(feesAdminMarker)}`
     );
 
     if (!seedMarker && (userCount === 0 || staffCount === 0 || attendanceCount === 0)) {
@@ -59,6 +60,31 @@ async function run() {
           key: 'initial_seed_completed_v1',
           value: 'true',
           description: 'Marks successful completion of initial Vercel/Neon seed.',
+        },
+      });
+      await prisma.systemSetting.upsert({
+        where: { key: 'fees_exams_admin_seed_v1' },
+        update: { value: 'true' },
+        create: {
+          key: 'fees_exams_admin_seed_v1',
+          value: 'true',
+          description: 'Marks completion of additive fees, exams, and Admin display name update.',
+        },
+      });
+    } else if (!feesAdminMarker) {
+      console.log('[vercel-db-setup] Applying additive fee ledgers, exam results, and Admin name update...');
+      execSync('npx tsx prisma/seed-fees-exams.ts', {
+        cwd: apiDir,
+        env: migrationEnv,
+        stdio: 'inherit',
+      });
+      await prisma.systemSetting.upsert({
+        where: { key: 'fees_exams_admin_seed_v1' },
+        update: { value: 'true' },
+        create: {
+          key: 'fees_exams_admin_seed_v1',
+          value: 'true',
+          description: 'Marks completion of additive fees, exams, and Admin display name update.',
         },
       });
     } else {

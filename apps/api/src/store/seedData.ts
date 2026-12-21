@@ -12,7 +12,7 @@ export const SEED_USERS = [
   {
     id: 'u-admin-01',
     email: 'admin@teamb.edu',
-    name: 'Dr. Vikram Sharma',
+    name: 'Dr. Venkatesh',
     role: 'ADMIN' as const,
     passwordHash: ADMIN_PASSWORD_HASH,
     isActive: true,

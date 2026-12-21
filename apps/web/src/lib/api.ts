@@ -284,7 +284,7 @@ function getDemoFallback(endpoint: string, options: RequestInit = {}): any {
       if (body.email) email = body.email;
     } catch {}
     const demoAccounts: Record<string, { role: string; name: string }> = {
-      'admin@teamb.edu': { role: 'ADMIN', name: 'Dr. Vikram Sharma (Director)' },
+      'admin@teamb.edu': { role: 'ADMIN', name: 'Dr. Venkatesh' },
       'counsellor.priya@teamb.edu': { role: 'ADMISSIONS_COUNSELLOR', name: 'Priya Sen (Lead Counsellor)' },
       'counsellor.arjun@teamb.edu': { role: 'ADMISSIONS_COUNSELLOR', name: 'Arjun Mehta (Counsellor)' },
       'counsellor.neha@teamb.edu': { role: 'ADMISSIONS_COUNSELLOR', name: 'Neha Gupta (Counsellor)' },
@@ -292,7 +292,7 @@ function getDemoFallback(endpoint: string, options: RequestInit = {}): any {
       'teacher.anita@teamb.edu': { role: 'TEACHER', name: 'Anita Desai (Senior Physics Faculty)' },
     };
     const norm = email.toLowerCase().trim();
-    const demoUser = demoAccounts[norm] || { role: 'ADMIN', name: 'Dr. Vikram Sharma (Director)' };
+    const demoUser = demoAccounts[norm] || { role: 'ADMIN', name: 'Dr. Venkatesh' };
     const user = {
       id: `demo-${demoUser.role.toLowerCase()}`,
       email: norm,

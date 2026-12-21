@@ -5,7 +5,7 @@ import { config } from '../src/config.js';
 
 const app = createApp();
 const token = jwt.sign(
-  { id: 'u-admin-01', email: 'admin@teamb.edu', name: 'Dr. Vikramaditya Sharma', role: 'ADMIN' },
+  { id: 'u-admin-01', email: 'admin@teamb.edu', name: 'Dr. Venkatesh', role: 'ADMIN' },
   config.jwtSecret,
   { expiresIn: '1h' }
 );

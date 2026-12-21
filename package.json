@@ -34,5 +34,9 @@
   "license": "UNLICENSED",
   "devDependencies": {
     "cross-env": "^10.1.0"
+  },
+  "dependencies": {
+    "@neon/config": "^1.18.1",
+    "@neon/env": "^2.1.30"
   }
 }

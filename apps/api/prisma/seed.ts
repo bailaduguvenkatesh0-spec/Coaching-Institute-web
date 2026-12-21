@@ -12,6 +12,7 @@ import {
 
 import { seed100Students } from './seed-students.js';
 import { seedAcademicData } from './seed-academic.js';
+import { seedFeesAndExams } from './seed-fees-exams.js';
 
 const prisma = new PrismaClient();
 
@@ -227,6 +228,9 @@ async function main() {
 
   // 9. Seed Academic Classes, Attendance, & Evaluated Flags
   await seedAcademicData();
+
+  // 10. Seed Admin Name, Course Fees, Student Fee Ledgers, Payments & Exams
+  await seedFeesAndExams();
 
   console.log('--- SEEDING COMPLETED SUCCESSFULLY ---');
 }
