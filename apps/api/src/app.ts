@@ -17,7 +17,7 @@ import coursesRoutes from './routes/courses.js';
 import batchesRoutes from './routes/batches.js';
 import feesRoutes from './routes/fees.js';
 import examsRoutes from './routes/exams.js';
-import { checkDbHealth } from './prisma.js';
+import { checkDbHealth, isDatabaseConfigured } from './prisma.js';
 import { config } from './config.js';
 import { apiLimiter } from './middleware/rateLimiter.js';
 
@@ -241,6 +241,20 @@ export function createApp(): Express {
         system: ['GET /api/settings', 'PATCH /api/settings', 'GET /api/audit-logs'],
       },
     });
+  });
+
+  // Block business mutations/reads in production if DATABASE_URL is missing (never silently fall back to memory)
+  app.use('/api', (req: Request, res: Response, next) => {
+    if (req.path === '/health' || req.path === '/' || req.path === '') {
+      return next();
+    }
+    if (config.env === 'production' && !isDatabaseConfigured()) {
+      return res.status(503).json({
+        success: false,
+        error: 'PostgreSQL DATABASE_URL is not configured on the server yet. Attach Vercel Prisma/Neon Postgres and deploy migrations to save live changes.',
+      });
+    }
+    return next();
   });
 
   // Mount routes in unambiguous order (no duplicate shadowing)

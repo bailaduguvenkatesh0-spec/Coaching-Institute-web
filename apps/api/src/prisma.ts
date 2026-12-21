@@ -10,8 +10,21 @@ let lastDbConnected: boolean | null = null;
  * so isolated unit suites can test deterministic rules without requiring a live Postgres server.
  * Never permanently caches a transient connection failure.
  */
+export function isDatabaseConfigured(): boolean {
+  const url = process.env.DATABASE_URL || '';
+  if (process.env.NODE_ENV === 'production') {
+    return url.startsWith('postgres://') || url.startsWith('postgresql://');
+  }
+  return Boolean(url);
+}
+
 export function getPrisma(): PrismaClient | null {
   if (process.env.NODE_ENV === 'test' && process.env.TEST_WITH_REAL_DB !== 'true') {
+    return null;
+  }
+
+  if (process.env.NODE_ENV === 'production' && !isDatabaseConfigured()) {
+    lastDbConnected = false;
     return null;
   }
 
@@ -40,6 +53,16 @@ export async function checkDbHealth(): Promise<DbHealthStatus> {
   if (process.env.NODE_ENV === 'test' && process.env.TEST_WITH_REAL_DB !== 'true') {
     lastDbConnected = false;
     return { connected: false, migrationsReady: false, dialect: 'postgresql' };
+  }
+
+  if (process.env.NODE_ENV === 'production' && !isDatabaseConfigured()) {
+    lastDbConnected = false;
+    return {
+      connected: false,
+      migrationsReady: false,
+      dialect: 'postgresql',
+      error: 'DATABASE_URL is not configured. Connect a PostgreSQL database (Vercel Storage / Neon / Prisma Postgres) to enable persistent saving.',
+    };
   }
 
   const p = getPrisma();

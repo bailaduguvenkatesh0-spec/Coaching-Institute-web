@@ -5,7 +5,7 @@
 
 import { DEMO_DATA } from './demoData.js';
 
-export const DEFAULT_PRODUCTION_BACKEND = 'https://teamb-coaching-platform.onrender.com';
+export const DEFAULT_PRODUCTION_BACKEND = '';
 
 // Track whether the backend is reachable and live with DB persistence
 let backendUnreachable = false;
@@ -55,23 +55,18 @@ export function getApiBaseUrl(): string {
     let custom = localStorage.getItem('teamb_api_url');
     if (custom !== null) {
       custom = custom.trim().replace(/\/+$/, '');
-      // Auto-heal legacy or invalid Render subdomain
-      if (custom.includes('teamb-backend.onrender.com')) {
-        custom = DEFAULT_PRODUCTION_BACKEND;
-        localStorage.setItem('teamb_api_url', custom);
+      // Auto-clear retired/unreachable Render placeholder domains so same-origin Vercel /api works
+      if (custom.includes('teamb-backend.onrender.com') || custom.includes('teamb-coaching-platform.onrender.com')) {
+        localStorage.removeItem('teamb_api_url');
+      } else {
+        return custom;
       }
-      return custom;
     }
   }
 
   let envUrl = ((import.meta.env.VITE_API_URL as string) || '').trim().replace(/\/+$/, '');
-  if (envUrl.includes('teamb-backend.onrender.com')) {
-    envUrl = DEFAULT_PRODUCTION_BACKEND;
-  }
-
-  // If in production browser without explicit VITE_API_URL, default to the deployed Render backend
-  if (!envUrl && typeof window !== 'undefined' && !window.location.hostname.includes('localhost') && !window.location.hostname.includes('127.0.0.1')) {
-    return DEFAULT_PRODUCTION_BACKEND;
+  if (envUrl.includes('teamb-backend.onrender.com') || envUrl.includes('teamb-coaching-platform.onrender.com')) {
+    envUrl = '';
   }
 
   return envUrl;
@@ -79,9 +74,10 @@ export function getApiBaseUrl(): string {
 
 export function setApiBaseUrl(url: string) {
   if (typeof window !== 'undefined') {
-    let sanitized = url.trim().replace(/\/+$/, '');
-    if (sanitized.includes('teamb-backend.onrender.com')) {
-      sanitized = DEFAULT_PRODUCTION_BACKEND;
+    const sanitized = url.trim().replace(/\/+$/, '');
+    if (!sanitized) {
+      localStorage.removeItem('teamb_api_url');
+      return;
     }
     localStorage.setItem('teamb_api_url', sanitized);
   }
@@ -110,8 +106,9 @@ export async function checkBackendHealth(targetUrl?: string): Promise<{
     const contentType = res.headers.get('content-type') || '';
     const isJson = contentType.includes('application/json');
     const data = isJson ? await res.json().catch(() => ({})) : {};
-    const dbConnected = Boolean(data?.database?.connected ?? data?.storage?.persistent ?? (data?.status === 'ok'));
-    const healthy = res.ok && isJson && (data?.status === 'ok' || data?.status === 'healthy');
+    const statusUpper = String(data?.status || '').toUpperCase();
+    const dbConnected = Boolean(data?.database?.connected ?? data?.storage?.persistent ?? (statusUpper === 'OK'));
+    const healthy = res.ok && isJson && (statusUpper === 'OK' || statusUpper === 'HEALTHY');
 
     if (!targetUrl) {
       backendUnreachable = !healthy;
@@ -127,7 +124,9 @@ export async function checkBackendHealth(targetUrl?: string): Promise<{
       storageMode: data?.storage?.mode,
       error: healthy
         ? undefined
-        : data?.error || (!isJson ? 'Received HTML instead of API JSON (verify VITE_API_URL)' : `HTTP ${res.status}`),
+        : data?.error ||
+          data?.database?.error ||
+          (!isJson ? 'Received HTML instead of API JSON (verify VITE_API_URL)' : `HTTP ${res.status}`),
     };
   } catch (err: any) {
     if (!targetUrl) {
