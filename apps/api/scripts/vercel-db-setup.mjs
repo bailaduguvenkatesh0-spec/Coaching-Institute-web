@@ -35,16 +35,31 @@ async function run() {
   });
 
   try {
+    const seedMarker = await prisma.systemSetting.findUnique({
+      where: { key: 'initial_seed_completed_v1' },
+    });
     const userCount = await prisma.user.count();
     const staffCount = await prisma.staff.count();
-    console.log(`[vercel-db-setup] Current DB state -> users: ${userCount}, staff: ${staffCount}`);
+    const attendanceCount = await prisma.attendanceRecord.count();
+    console.log(
+      `[vercel-db-setup] Current DB state -> users: ${userCount}, staff: ${staffCount}, attendance: ${attendanceCount}, seededMarker: ${Boolean(seedMarker)}`
+    );
 
-    if (userCount === 0 || staffCount === 0) {
-      console.log('[vercel-db-setup] Fresh database detected. Seeding initial accounts, staff, courses, and demo data...');
+    if (!seedMarker && (userCount === 0 || staffCount === 0 || attendanceCount === 0)) {
+      console.log('[vercel-db-setup] Initial or incomplete seed state detected. Seeding initial accounts, staff, courses, and demo data...');
       execSync('npx tsx prisma/seed.ts', {
         cwd: apiDir,
         env: migrationEnv,
         stdio: 'inherit',
+      });
+      await prisma.systemSetting.upsert({
+        where: { key: 'initial_seed_completed_v1' },
+        update: { value: 'true' },
+        create: {
+          key: 'initial_seed_completed_v1',
+          value: 'true',
+          description: 'Marks successful completion of initial Vercel/Neon seed.',
+        },
       });
     } else {
       console.log('[vercel-db-setup] Existing database records detected. Skipping seed to preserve user edits.');

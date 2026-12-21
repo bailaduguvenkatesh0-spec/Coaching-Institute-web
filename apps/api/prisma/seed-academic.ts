@@ -91,7 +91,7 @@ export async function seedAcademicData() {
       where: { studentId_classId: { studentId: e.studentId, classId: e.classId } },
       update: { status: 'ACTIVE' },
       create: {
-        id: `enr-${e.studentId}`,
+        id: `enr-${e.studentId}-${e.classId}`,
         studentId: e.studentId,
         classId: e.classId,
         status: 'ACTIVE',
@@ -99,9 +99,13 @@ export async function seedAcademicData() {
     });
   }
 
-  // Enrol sample demo students into technical classes
+  // Enrol sample demo students into technical classes (exclude JEE/NEET baseline students)
   const demoStudents = await prisma.student.findMany({
-    where: { isDemoData: true },
+    where: {
+      isDemoData: true,
+      id: { startsWith: 'stu-' },
+    },
+    orderBy: { id: 'asc' },
     take: 40,
   });
 
@@ -116,14 +120,14 @@ export async function seedAcademicData() {
       where: { studentId_classId: { studentId: s.id, classId } },
       update: { status: 'ACTIVE' },
       create: {
-        id: `enr-${s.id}`,
+        id: `enr-${s.id}-${classId}`,
         studentId: s.id,
         classId,
         status: 'ACTIVE',
       },
     });
   }
-  console.log(`  ✓ Enrolled 45 students across 7 batches.`);
+  console.log(`  ✓ Enrolled ${baselineEnrolments.length + demoStudents.length} students across 7 batches.`);
 
   // 3. Seed Attendance Records for the last 10 session days
   console.log('\nStep 3: Seeding Attendance Records into PostgreSQL...');
@@ -271,7 +275,7 @@ export async function seedAcademicData() {
         },
         update: { status },
         create: {
-          id: `att-${enr.studentId}-${d}`,
+          id: `att-${enr.studentId}-${enr.classId}-${d}`,
           studentId: enr.studentId,
           classId: enr.classId,
           date: recordDate,
