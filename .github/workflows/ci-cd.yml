@@ -27,6 +27,9 @@ jobs:
       - name: Generate Prisma client
         run: npm run --workspace=@team-b/api db:generate
 
+      - name: Build Shared Package
+        run: npm run --workspace=@team-b/shared build
+
       - name: Run Test Suite
         run: npm run test
 
